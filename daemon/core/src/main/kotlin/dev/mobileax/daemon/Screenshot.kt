@@ -295,8 +295,12 @@ internal class Screenshot(private val ua: UiAutomation) {
         val rowPix = bmp.rowBytes / 4
         val px = IntArray(rowPix * bmp.height)
         bmp.copyPixelsToBuffer(IntBuffer.wrap(px))
+        // A letterboxed frame (a mirror from before a rotation): send it whole and
+        // keep no baseline, since its rects wouldn't be screen coordinates.
+        val mapped = ShotDiff.sameShape(w, h, screen.x, screen.y)
         val hashes = ShotDiff.hashes(px, rowPix, w, h, tile)
-        val verdict = ShotDiff.decide(hashes, ShotDiff.parseBase(args.since, w, h, tile), w, h, tile)
+        val verdict = if (!mapped) ShotDiff.Verdict.Full
+            else ShotDiff.decide(hashes, ShotDiff.parseBase(args.since, w, h, tile), w, h, tile)
         val (kind, rects) = when (verdict) {
             ShotDiff.Verdict.Same -> "same" to emptyList()
             ShotDiff.Verdict.Full -> "full" to listOf(intArrayOf(0, 0, w, h))
@@ -312,7 +316,7 @@ internal class Screenshot(private val ua: UiAutomation) {
         val head = StringBuilder(256)
             .append("{\"kind\":\"").append(kind).append("\",\"w\":").append(w).append(",\"h\":").append(h)
             .append(",\"screen\":[").append(sw).append(',').append(sh).append("],\"tile\":").append(tile)
-            .append(",\"hashes\":\"").append(ShotDiff.base(w, h, tile, hashes)).append("\",\"parts\":[")
+            .append(",\"hashes\":\"").append(if (mapped) ShotDiff.base(w, h, tile, hashes) else "").append("\",\"parts\":[")
         rects.forEachIndexed { i, r ->
             if (i > 0) head.append(',')
             // Frame px to screen px: left/top down, right/bottom up, so the rect covers the region.

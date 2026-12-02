@@ -103,6 +103,14 @@ class ShotDiffTest {
         assertEquals(listOf(listOf(320, 736, 346, 768)), rects(verdict { paint(it, w, 345, 767) }))
     }
 
+    @Test fun frameMustHaveTheScreensShape() {
+        assertTrue(ShotDiff.sameShape(346, 768, 1080, 2400))   // 345.6 rounded
+        assertTrue(ShotDiff.sameShape(1080, 2400, 1080, 2400))
+        assertTrue(!ShotDiff.sameShape(346, 768, 2400, 1080))  // portrait mirror, landscape screen
+        assertTrue(!ShotDiff.sameShape(346, 768, 1080, 1080))
+        assertTrue(!ShotDiff.sameShape(0, 768, 1080, 2400))
+    }
+
     @Test fun singlePixelChangeChangesHash() {
         val a = frame()
         val b = frame().also { it[70 * w + 40] = it[70 * w + 40] xor 1 }

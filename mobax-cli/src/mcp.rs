@@ -733,7 +733,10 @@ impl Engine {
     fn screenshot_diff(&self, device: Option<&str>, size: Option<i64>, native: bool) -> Result<ShotDiff, String> {
         let t = self.target(device)?;
         let size = size.unwrap_or(768);
-        let since = since_for(self.shots.lock().unwrap().get(&t), size, native).map(str::to_string);
+        // Held for the whole call: two diffs at once would both compare with
+        // the same baseline and then leave whichever stored last.
+        let mut shots = lock(&self.shots);
+        let since = since_for(shots.get(&t), size, native).map(str::to_string);
         let mut sess = self.checkout(&t)?;
         let mut wire = if native { "screenshot_diff max=1".to_string() } else { format!("screenshot_diff size={size}") };
         if since.is_some() {
@@ -747,7 +750,6 @@ impl Engine {
         let bytes = sess.conn.read_frame().map_err(io)?;
         self.checkin(&t, sess);
         let d = parse_shot_diff(&bytes)?;
-        let mut shots = self.shots.lock().unwrap();
         if d.hashes.is_empty() {
             shots.remove(&t);
         } else {
@@ -759,7 +761,7 @@ impl Engine {
     /// A full screenshot: the agent's view is that, not the diff baseline.
     fn forget_shot(&self, device: Option<&str>) {
         if let Ok(t) = self.target(device) {
-            self.shots.lock().unwrap().remove(&t);
+            lock(&self.shots).remove(&t);
         }
     }
 }

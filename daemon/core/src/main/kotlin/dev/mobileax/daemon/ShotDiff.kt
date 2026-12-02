@@ -47,6 +47,18 @@ internal object ShotDiff {
         return out
     }
 
+    /**
+     * Whether a [w]×[h] frame shows a [sw]×[sh] screen edge to edge (within 2%,
+     * for the scale's rounding). Not so for a mirror made before a rotation,
+     * which letterboxes: its frame px don't map to screen px by scaling.
+     */
+    fun sameShape(w: Int, h: Int, sw: Int, sh: Int): Boolean {
+        if (w <= 0 || h <= 0 || sw <= 0 || sh <= 0) return false
+        val a = w.toLong() * sh
+        val b = h.toLong() * sw
+        return kotlin.math.abs(a - b) * 50 <= a
+    }
+
     fun base(w: Int, h: Int, tile: Int, hashes: LongArray): String {
         val b = ByteArray(hashes.size * 8)
         for (i in hashes.indices) {
