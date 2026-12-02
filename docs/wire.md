@@ -53,6 +53,36 @@ Android's PNG encoder is much slower than JPEG.
 an extra FLAG_SECURE probe for suspiciously small black frames; it is off
 by default because it shells out to `dumpsys window`.
 
+```
+screenshot_diff  [size=N] [q=N] [fmt=…] [max=1] [tile=N] [since=next]
+```
+
+Only what changed since a previous `screenshot_diff`. The daemon keeps no
+state: each reply carries `hashes`, 64-bit hashes of `tile`-px tiles (default
+32) as `W,H,TILE:BASE64` (u64 BE per tile, row-major), and the caller sends
+that string back. Because it is KBs, past the 256-byte command limit,
+`since=next` means the next frame the client sends is that string (at most
+1 MiB). Without `since`, or when its `W,H,TILE` doesn't match this frame, or
+it doesn't decode, the reply is `full`.
+
+The reply is one frame: `u32 BE header length`, a UTF-8 JSON header, then
+the images of `parts` back to back.
+
+```json
+{"kind":"same|parts|full","w":346,"h":768,"screen":[1080,2400],"tile":32,
+ "hashes":"346,768,32:…","parts":[{"rect":[799,2200,999,2300],"len":1234}]}
+```
+
+- `same`: no tile changed; `parts` is empty.
+- `parts`: the changed tiles, grouped into 8-connected regions, each region's
+  bounding box cut from the frame. At most 3 regions covering at most half
+  the frame; otherwise `full`.
+- `full`: one part, the whole frame.
+
+`w`×`h` is the frame compared and cut; `rect` is in screen pixels (`screen`,
+the same basis as dump bounds), widened outward to whole pixels. Errors are
+`ERR:…` text with no header.
+
 ## Input
 
 ```
