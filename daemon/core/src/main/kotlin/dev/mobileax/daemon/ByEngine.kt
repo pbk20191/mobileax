@@ -99,26 +99,13 @@ internal class ByEngine(private val ua: UiAutomation, private val ctx: Context, 
     }
 
     /**
-     * [first], looked for again for up to [budgetMs] if it misses (see
-     * [Lookup]). Blocks: call off the main looper. A miss is logged with what
-     * the windows held, so a rare one can be told apart later.
+     * [first], and on a miss a log line of what the windows held. The host
+     * resolves a fill target from its own dump and sends its id; this lookup
+     * has, rarely, missed that node and found it a moment later. The line is
+     * there to tell why when it happens again (`logcat -s mobaxd | grep "by: '"`).
      */
-    fun firstSoon(query: String, budgetMs: Long = Lookup.BUDGET_MS): AccessibilityNodeInfo? {
-        val q = Query.parse(query)
-        var missed: String? = null
-        val start = System.currentTimeMillis()
-        val hit = Lookup.retry(budgetMs, System::currentTimeMillis, { ms ->
-            kotlinx.coroutines.runBlocking(Loop.Main) { events.waits.awaitEvent(ms) }
-        }) {
-            first(q) ?: run { if (missed == null) missed = describeMiss(query); null }
-        }
-        missed?.let {
-            val took = System.currentTimeMillis() - start
-            Logx.w(if (hit != null) "by: '$query' missed, then found after $took ms; at the miss: $it"
-                   else "by: '$query' not found in $took ms; at the first miss: $it")
-        }
-        return hit
-    }
+    fun firstOrLog(query: String): AccessibilityNodeInfo? =
+        first(query) ?: run { Logx.w("by: '$query' not found; ${describeMiss(query)}"); null }
 
     /** The windows, and for an `id=`/`res=` query each node with that id and whether it is visible. */
     private fun describeMiss(query: String): String = try {
