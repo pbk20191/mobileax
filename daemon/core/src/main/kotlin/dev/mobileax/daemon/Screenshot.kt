@@ -17,6 +17,7 @@ import android.view.Display
 import dev.mobileax.daemon.Loop.mainHandler
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
+import java.nio.IntBuffer
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.Volatile
@@ -255,6 +256,86 @@ internal class Screenshot(private val ua: UiAutomation) {
         }
     }
 
+    /**
+     * `screenshot_diff`: this frame's tile hashes against [CaptureArgs.since],
+     * and only the changed regions (or nothing, or the whole frame). Any
+     * capture path works: a path change only makes the tiles differ.
+     */
+    suspend fun captureDiff(args: CaptureArgs): ByteArray {
+        val longEdge = resolveLongEdge(args)
+        val quality = clampQuality(args.quality)
+        val tile = if (args.tile > 0) args.tile else ShotDiff.DEFAULT_TILE
+        val screen = currentScreen()
+        val mirror = try { mirrorIfWorth(longEdge) } catch (t: Throwable) {
+            Logx.w("screenshot_diff: mirror failed, falling back", t); null
+        }
+        if (mirror != null) {
+            try {
+                withContext(Loop.Work) {
+                    mirror.withFrame { bmp, _ ->
+                        bmp?.let { diffReply(it, mirror.outW, mirror.outH, screen, tile, args, quality) }
+                    }
+                }?.let { return it }
+            } catch (t: Throwable) {
+                Logx.w("screenshot_diff: mirror capture failed, falling back", t)
+            }
+        }
+        return withContext(Loop.Work) {
+            try {
+                val bmp = fallbackBitmap(longEdge) ?: return@withContext "ERR:screenshot-null".toByteArray()
+                try { diffReply(bmp, bmp.width, bmp.height, screen, tile, args, quality) } finally { bmp.recycle() }
+            } catch (t: Throwable) {
+                ("ERR:screenshot-failed:" + t.javaClass.simpleName + ":" + t.message).toByteArray()
+            }
+        }
+    }
+
+    /** The reply for the first [w]×[h] pixels of [bmp], which show a [screen]-sized screen. */
+    private fun diffReply(bmp: Bitmap, w: Int, h: Int, screen: Point, tile: Int, args: CaptureArgs, quality: Int): ByteArray {
+        val rowPix = bmp.rowBytes / 4
+        val px = IntArray(rowPix * bmp.height)
+        bmp.copyPixelsToBuffer(IntBuffer.wrap(px))
+        // A letterboxed frame (a mirror from before a rotation): send it whole and
+        // keep no baseline, since its rects wouldn't be screen coordinates.
+        val mapped = ShotDiff.sameShape(w, h, screen.x, screen.y)
+        val hashes = ShotDiff.hashes(px, rowPix, w, h, tile)
+        val verdict = if (!mapped) ShotDiff.Verdict.Full
+            else ShotDiff.decide(hashes, ShotDiff.parseBase(args.since, w, h, tile), w, h, tile)
+        val (kind, rects) = when (verdict) {
+            ShotDiff.Verdict.Same -> "same" to emptyList()
+            ShotDiff.Verdict.Full -> "full" to listOf(intArrayOf(0, 0, w, h))
+            is ShotDiff.Verdict.Parts -> "parts" to verdict.rects
+        }
+        val images = rects.map { r ->
+            val whole = r[0] == 0 && r[1] == 0 && r[2] == bmp.width && r[3] == bmp.height
+            val part = if (whole) bmp else Bitmap.createBitmap(bmp, r[0], r[1], r[2] - r[0], r[3] - r[1])
+            try { encode(part, args.format, quality) } finally { if (!whole) part.recycle() }
+        }
+        val sw = screen.x.toLong()
+        val sh = screen.y.toLong()
+        val head = StringBuilder(256)
+            .append("{\"kind\":\"").append(kind).append("\",\"w\":").append(w).append(",\"h\":").append(h)
+            .append(",\"screen\":[").append(sw).append(',').append(sh).append("],\"tile\":").append(tile)
+            .append(",\"hashes\":\"").append(if (mapped) ShotDiff.base(w, h, tile, hashes) else "").append("\",\"parts\":[")
+        rects.forEachIndexed { i, r ->
+            if (i > 0) head.append(',')
+            // Frame px to screen px: left/top down, right/bottom up, so the rect covers the region.
+            val l = r[0] * sw / w
+            val t = r[1] * sh / h
+            val rr = minOf(sw, (r[2] * sw + w - 1) / w)
+            val b = minOf(sh, (r[3] * sh + h - 1) / h)
+            head.append("{\"rect\":[").append(l).append(',').append(t).append(',').append(rr).append(',').append(b)
+                .append("],\"len\":").append(images[i].size).append('}')
+        }
+        head.append("]}")
+        val hb = head.toString().toByteArray(StandardCharsets.UTF_8)
+        val out = ByteArrayOutputStream(4 + hb.size + images.sumOf { it.size })
+        out.write(hb.size ushr 24); out.write(hb.size ushr 16); out.write(hb.size ushr 8); out.write(hb.size)
+        out.write(hb)
+        images.forEach { out.write(it) }
+        return out.toByteArray()
+    }
+
     /** The mirror for [longEdge], made if need be; [hold]: a stream's, counted in the same step. */
     private suspend fun mirrorAt(longEdge: Int, hold: Boolean = false): Mirror = mirrorsMutex.withLock {
         lastUse[longEdge] = SystemClock.uptimeMillis()
@@ -278,33 +359,32 @@ internal class Screenshot(private val ua: UiAutomation) {
 
     /** No mirror: a frame composited at [longEdge] ([DisplayCapture]), else UiAutomation's full screen scaled down. */
     private fun fallbackCapture(longEdge: Int, quality: Int, format: String?): ByteArray {
+        try {
+            val b = fallbackBitmap(longEdge) ?: return "ERR:screenshot-null".toByteArray()
+            try { return encode(b, format, quality) } finally { b.recycle() }
+        } catch (t: Throwable) {
+            return ("ERR:screenshot-failed:" + t.javaClass.simpleName + ":" + t.message).toByteArray()
+        }
+    }
+
+    /** No mirror: a software frame at most [longEdge] long, the caller's to recycle; null if none. */
+    private fun fallbackBitmap(longEdge: Int): Bitmap? {
         val screen = currentScreen()
         val s = min(1f, longEdge.toFloat() / max(screen.x, screen.y))
-        DisplayCapture.capture(s, null, screen.x, screen.y, currentRotation())?.let { b ->
-            try { return encode(b, format, quality) } catch (t: Throwable) {
-                return ("ERR:screenshot-failed:" + t.javaClass.simpleName + ":" + t.message).toByteArray()
-            } finally { b.recycle() }
-        }
-        var full: Bitmap? = null
-        var scaled: Bitmap? = null
+        DisplayCapture.capture(s, null, screen.x, screen.y, currentRotation())?.let { return it }
+        var full: Bitmap = ua.takeScreenshot() ?: return null
         try {
-            full = ua.takeScreenshot()
-            if (full == null) return "ERR:screenshot-null".toByteArray()
-            val currentLong = max(full.width, full.height)
-            val s = longEdge.toFloat() / currentLong
-            if (s < 1f) {
-                val tw = max(1, (full.width * s).roundToInt())
-                val th = max(1, (full.height * s).roundToInt())
-                scaled = Bitmap.createScaledBitmap(full, tw, th, true)
+            if (full.config == Bitmap.Config.HARDWARE) {
+                full = full.copy(Bitmap.Config.ARGB_8888, false).also { full.recycle() } ?: return null
             }
-            val toEncode = scaled ?: full
-            return encode(toEncode, format, quality)
+            val ls = longEdge.toFloat() / max(full.width, full.height)
+            if (ls >= 1f) return full
+            val tw = max(1, (full.width * ls).roundToInt())
+            val th = max(1, (full.height * ls).roundToInt())
+            return Bitmap.createScaledBitmap(full, tw, th, true).also { if (it !== full) full.recycle() }
         } catch (t: Throwable) {
-            return (("ERR:screenshot-failed:" + t.javaClass.simpleName
-                    + ":" + t.message)).toByteArray()
-        } finally {
-            scaled?.recycle()
-            full?.recycle()
+            full.recycle()
+            throw t
         }
     }
 
@@ -331,6 +411,8 @@ internal class Screenshot(private val ua: UiAutomation) {
         var secureCheck: Boolean = false
         /** Only this screen rectangle (an element), at most [longEdge] (default 768) on its long side. */
         var rect: android.graphics.Rect? = null
+        /** screenshot_diff: the previous reply's `hashes` (`W,H,TILE:BASE64`). */
+        var since: String? = null
     }
 
     // ---- streaming hook ----

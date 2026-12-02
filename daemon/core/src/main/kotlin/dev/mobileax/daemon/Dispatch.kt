@@ -45,6 +45,20 @@ internal class Dispatch(
                     // Answers once init (UiAutomation) is done; if init fails the process ends instead.
                     "ready" -> c.send(READY)
                     "dump", "dump_active", "screenshot" -> c.send(s.capture(head, cmd))
+                    "screenshot_diff" -> {
+                        // The hashes are KBs, past MAX_CMD: `since=next` sends them as the next frame.
+                        var since: String? = null
+                        if (Server.strArg(cmd, "since") == "next") {
+                            val n = c.readInt()
+                            if (n < 0 || n > MAX_SINCE) {
+                                c.send(Server.errBytes("BAD_ARG:bad-length:$n"))
+                                c.flush()
+                                return
+                            }
+                            since = String(c.readFully(n), StandardCharsets.UTF_8)
+                        }
+                        c.send(s.capture(head, cmd, since))
+                    }
                     "keyframe" -> c.send(Server.utf8("ok n=" + Streams.requestKeyframeAll()))
                     "state_watch" -> { stateWatch(c, s.handlers().state); return }
                     "ui_watch" -> { UiWatch.run(c, s.handlers(), cmd); return }
@@ -160,6 +174,8 @@ internal class Dispatch(
         val BYE = "bye".toByteArray()
         val OK = "ok".toByteArray()
         val READY = "ready".toByteArray()
+        /** screenshot_diff's `since` frame: a native-size frame in 8 px tiles is ~650 KB of base64. */
+        const val MAX_SINCE = 1 shl 20
         val GESTURES = setOf("tap", "swipe", "down", "move", "up", "scroll", "key", "text", "swipe_dir", "pinch",
             "wait_for_idle", "event_seq", "settle", "settle_dump", "wait_for_text", "wait_for_activity", "tap_and_dump", "tap_and_settle")
         /** Cheap, bounded calls answered straight from the looper. */

@@ -223,6 +223,8 @@ struct Engine {
     targets: Mutex<HashMap<Option<String>, Target>>,
     pool: Mutex<HashMap<Target, Vec<Session>>>,
     screens: Mutex<HashMap<Target, Screen>>,
+    /// `screenshot diff:true` baselines.
+    shots: Mutex<HashMap<Target, ShotBase>>,
     /// One action at a time per device.
     locks: Mutex<HashMap<Target, Arc<Mutex<()>>>>,
     /// One daemon start at a time per device.
@@ -252,6 +254,7 @@ impl Engine {
             targets: Mutex::default(),
             pool: Mutex::default(),
             screens: Mutex::default(),
+            shots: Mutex::default(),
             locks: Mutex::default(),
             starting: Mutex::default(),
         }
@@ -725,6 +728,42 @@ impl Engine {
         }
         Ok(bytes)
     }
+
+    /// Only what changed since this device's last diff screenshot, which it then replaces.
+    fn screenshot_diff(&self, device: Option<&str>, size: Option<i64>, native: bool) -> Result<ShotDiff, String> {
+        let t = self.target(device)?;
+        let size = size.unwrap_or(768);
+        // Held for the whole call: two diffs at once would both compare with
+        // the same baseline and then leave whichever stored last.
+        let mut shots = lock(&self.shots);
+        let since = since_for(shots.get(&t), size, native).map(str::to_string);
+        let mut sess = self.checkout(&t)?;
+        let mut wire = if native { "screenshot_diff max=1".to_string() } else { format!("screenshot_diff size={size}") };
+        if since.is_some() {
+            wire.push_str(" since=next");
+        }
+        let io = |e: io::Error| format!("ERR:DAEMON_ERROR:{e}");
+        sess.conn.send_cmd(&wire).map_err(io)?;
+        if let Some(s) = &since {
+            sess.conn.send_cmd(s).map_err(io)?;
+        }
+        let bytes = sess.conn.read_frame().map_err(io)?;
+        self.checkin(&t, sess);
+        let d = parse_shot_diff(&bytes)?;
+        if d.hashes.is_empty() {
+            shots.remove(&t);
+        } else {
+            shots.insert(t, ShotBase { size, native, hashes: d.hashes.clone() });
+        }
+        Ok(d)
+    }
+
+    /// A full screenshot: the agent's view is that, not the diff baseline.
+    fn forget_shot(&self, device: Option<&str>) {
+        if let Ok(t) = self.target(device) {
+            lock(&self.shots).remove(&t);
+        }
+    }
 }
 
 /// How long to wait for an action's effect to show and then calm down.
@@ -955,7 +994,7 @@ fn build_tools() -> Vec<Tool> {
         Tool {
             name: "screenshot",
             description: "The screen as a JPEG (768 px long edge by default), or with `target` just that element, from full resolution.",
-            schema: obj(&[r#""target":{"type":"string"}"#, r#""size":{"type":"integer","description":"long edge px"}"#, r#""native":{"type":"boolean"}"#, DEVICE], &[]),
+            schema: obj(&[r#""target":{"type":"string"}"#, r#""size":{"type":"integer","description":"long edge px"}"#, r#""native":{"type":"boolean"}"#, r#""diff":{"type":"boolean","description":"only what changed since your last screenshot"}"#, DEVICE], &[]),
         },
         Tool {
             name: "find",
@@ -1173,6 +1212,15 @@ fn call_tool(name: &str, args: &Value, engine: &Engine, device: Option<&str>, br
             };
             if !engine.in_process() {
                 return screenshot_child(n("size"), b("native"), device, &engine.global).map(Out::Json);
+            }
+            if rect.is_none() {
+                if b("diff") {
+                    return Ok(Out::Json(match engine.screenshot_diff(dev, n("size"), b("native")) {
+                        Ok(d) => shot_diff_json(&d),
+                        Err(e) => text_result(&e, true),
+                    }));
+                }
+                engine.forget_shot(dev);
             }
             return Ok(Out::Json(match engine.screenshot(dev, n("size"), b("native"), rect) {
                 Ok(jpeg) => format!(
@@ -1634,6 +1682,73 @@ fn screenshot_child(size: Option<i64>, native: bool, device: Option<String>, glo
     }
 }
 
+/// The last `screenshot diff:true` a device sent this session: what the
+/// agent has seen, as the daemon's tile hashes.
+struct ShotBase {
+    size: i64,
+    native: bool,
+    hashes: String,
+}
+
+/// A `screenshot_diff` reply (docs/wire.md): `same`, `parts` or `full`, and the
+/// images with their screen rectangles.
+#[derive(Debug)]
+struct ShotDiff {
+    kind: String,
+    hashes: String,
+    parts: Vec<(Bounds, Vec<u8>)>,
+}
+
+fn parse_shot_diff(bytes: &[u8]) -> Result<ShotDiff, String> {
+    if bytes.starts_with(b"ERR:") {
+        return Err(String::from_utf8_lossy(bytes).into_owned());
+    }
+    let bad = |why: &str| format!("ERR:DAEMON_ERROR:screenshot_diff reply {why}");
+    let n = bytes.get(..4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize).ok_or_else(|| bad("too short"))?;
+    let head = bytes.get(4..4 + n).ok_or_else(|| bad("header past the end"))?;
+    let v = json::parse(std::str::from_utf8(head).map_err(|_| bad("header not UTF-8"))?)?;
+    let field = |k: &str| json::obj_get(&v, k).and_then(json::as_str).map(str::to_string).ok_or_else(|| bad(&format!("without {k}")));
+    let (kind, hashes) = (field("kind")?, field("hashes")?);
+    let mut at = 4 + n;
+    let mut parts = Vec::new();
+    for p in json::obj_get(&v, "parts").and_then(json::as_arr).ok_or_else(|| bad("without parts"))? {
+        let r: Vec<i64> = json::obj_get(p, "rect").and_then(json::as_arr).unwrap_or(&[]).iter().filter_map(json::as_num).collect();
+        let len = json::obj_get(p, "len").and_then(json::as_num).ok_or_else(|| bad("part without len"))? as usize;
+        let [l, t, rr, b] = r[..] else { return Err(bad("part without rect")) };
+        let img = bytes.get(at..at + len).ok_or_else(|| bad("part past the end"))?;
+        parts.push(((l, t, rr, b), img.to_vec()));
+        at += len;
+    }
+    Ok(ShotDiff { kind, hashes, parts })
+}
+
+/// The hashes to compare against: only those taken at the same size.
+fn since_for(base: Option<&ShotBase>, size: i64, native: bool) -> Option<&str> {
+    base.filter(|b| b.size == size && b.native == native && !b.hashes.is_empty()).map(|b| b.hashes.as_str())
+}
+
+fn shot_diff_json(d: &ShotDiff) -> String {
+    let text = |s: &str| {
+        let mut t = String::new();
+        encode_str(&mut t, s);
+        format!(r#"{{"type":"text","text":{t}}}"#)
+    };
+    let image = |b: &[u8]| format!(r#"{{"type":"image","mimeType":"image/jpeg","data":"{}"}}"#, base64(b));
+    let mut content = Vec::new();
+    match d.kind.as_str() {
+        "same" => content.push(text("unchanged since your last screenshot (diff=false for the full image)")),
+        "parts" => {
+            content.push(text(&format!("{} region(s) changed since your last screenshot; the rest is unchanged", d.parts.len())));
+            for (k, ((l, t, r, b), img)) in d.parts.iter().enumerate() {
+                content.push(text(&format!("region {}: {l},{t},{r},{b} (screen px)", k + 1)));
+                content.push(image(img));
+            }
+        }
+        _ => content.extend(d.parts.iter().map(|(_, img)| image(img))),
+    }
+    format!(r#"{{"content":[{}],"isError":false}}"#, content.join(","))
+}
+
 fn text_result(text: &str, is_error: bool) -> String {
     let mut t = String::new();
     encode_str(&mut t, if text.is_empty() { "ok" } else { text });
@@ -1845,9 +1960,10 @@ mod tests {
         // Every session carries the instructions and the tool list; they
         // were 311 + 2668 before trimming (the bench counts tools/list with
         // JSON spacing; the raw reply here is a little smaller). Raise only with a reason.
+        // 1900 → 1920: screenshot's `diff` (~19 tokens), which saves an image per repeat shot.
         let list = handle(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#, &Engine::new(&[])).unwrap();
         let cost = approx_tokens(INSTRUCTIONS) + approx_tokens(&list);
-        assert!(cost <= 1900, "instructions + tools/list = {cost} approx tokens");
+        assert!(cost <= 1920,"instructions + tools/list = {cost} approx tokens");
     }
 
     #[test]
@@ -1974,6 +2090,79 @@ mod tests {
         let out = "[63,2166][272,2244] center=(167,2205)\tclass=android.widget.TextView\n[0,0][10,10] center=(5,5)";
         assert_eq!(find_bounds(out), Some((63, 2166, 272, 2244)));
         assert_eq!(find_bounds("ERR:NOT_FOUND:no node matched"), None);
+    }
+
+    fn diff_bytes(header: &str, images: &[&[u8]]) -> Vec<u8> {
+        let mut b = (header.len() as u32).to_be_bytes().to_vec();
+        b.extend_from_slice(header.as_bytes());
+        for i in images {
+            b.extend_from_slice(i);
+        }
+        b
+    }
+
+    fn sample_diff(kind: &str, parts: Vec<(Bounds, Vec<u8>)>) -> ShotDiff {
+        ShotDiff { kind: kind.into(), hashes: "10,20,32:AA==".into(), parts }
+    }
+
+    #[test]
+    fn parse_shot_diff_splits_parts() {
+        let h = r#"{"kind":"parts","w":10,"h":20,"screen":[10,20],"tile":32,"hashes":"10,20,32:AA==","parts":[{"rect":[1,2,3,4],"len":3},{"rect":[5,6,7,8],"len":2}]}"#;
+        let d = parse_shot_diff(&diff_bytes(h, &[b"abc", b"de"])).unwrap();
+        assert_eq!(d.kind, "parts");
+        assert_eq!(d.hashes, "10,20,32:AA==");
+        assert_eq!(d.parts, vec![((1, 2, 3, 4), b"abc".to_vec()), ((5, 6, 7, 8), b"de".to_vec())]);
+    }
+
+    #[test]
+    fn parse_shot_diff_rejects_short() {
+        let h = r#"{"kind":"parts","hashes":"x","parts":[{"rect":[1,2,3,4],"len":9}]}"#;
+        assert!(parse_shot_diff(&diff_bytes(h, &[b"abc"])).is_err());
+        let mut b = diff_bytes(h, &[]);
+        b[3] = 200; // header length past the end
+        assert!(parse_shot_diff(&b).is_err());
+        assert!(parse_shot_diff(b"\0\0").is_err());
+        assert_eq!(parse_shot_diff(b"ERR:screenshot-null").unwrap_err(), "ERR:screenshot-null");
+    }
+
+    #[test]
+    fn since_dropped_when_size_changes() {
+        let b = ShotBase { size: 768, native: false, hashes: "h".into() };
+        assert_eq!(since_for(Some(&b), 768, false), Some("h"));
+        assert_eq!(since_for(Some(&b), 1024, false), None);
+        assert_eq!(since_for(Some(&b), 768, true), None);
+        assert_eq!(since_for(None, 768, false), None);
+        let empty = ShotBase { size: 768, native: false, hashes: String::new() };
+        assert_eq!(since_for(Some(&empty), 768, false), None);
+    }
+
+    #[test]
+    fn same_reply_has_no_image() {
+        let r = shot_diff_json(&sample_diff("same", vec![]));
+        assert!(r.contains("unchanged since your last screenshot (diff=false for the full image)"), "{r}");
+        assert!(!r.contains(r#""type":"image""#), "{r}");
+    }
+
+    #[test]
+    fn parts_reply_pairs_text_and_image() {
+        let r = shot_diff_json(&sample_diff("parts", vec![((1, 2, 3, 4), b"abc".to_vec()), ((5, 6, 7, 8), b"de".to_vec())]));
+        assert!(r.contains("2 region(s) changed since your last screenshot; the rest is unchanged"), "{r}");
+        assert!(r.contains("region 1: 1,2,3,4 (screen px)") && r.contains("region 2: 5,6,7,8 (screen px)"), "{r}");
+        assert_eq!(r.matches(r#""type":"image""#).count(), 2, "{r}");
+        assert!(json::parse(&r).is_ok(), "{r}");
+    }
+
+    #[test]
+    fn full_reply_is_one_image() {
+        let r = shot_diff_json(&sample_diff("full", vec![((0, 0, 10, 20), b"abc".to_vec())]));
+        assert_eq!(r.matches(r#""type":"image""#).count(), 1, "{r}");
+        assert!(!r.contains("region"), "{r}");
+    }
+
+    #[test]
+    fn screenshot_takes_diff() {
+        let shot = super::tools().iter().find(|t| t.name == "screenshot").unwrap();
+        assert!(shot.schema.contains(r#""diff""#));
     }
 
     #[test]

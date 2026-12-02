@@ -101,7 +101,7 @@ internal class Server(private val h: Handlers) {
     }
 
     /** dump / dump_active / screenshot: suspend, they wait on the dumper or the mirror. */
-    suspend fun capture(head: String, cmd: String): ByteArray = try {
+    suspend fun capture(head: String, cmd: String, since: String? = null): ByteArray = try {
         when (head) {
             "dump" -> {
                 val display = longArg(cmd, "display", 0).toInt()
@@ -109,11 +109,12 @@ internal class Server(private val h: Handlers) {
                 utf8(h.dumper.dumpAll(display))
             }
             "dump_active" -> { waitOutTransition(); utf8(h.dumper.dumpActive()) }
+            "screenshot_diff" -> h.shot.captureDiff(parseScreenshotArgs(cmd).also { it.since = since })
             else -> h.shot.capture(parseScreenshotArgs(cmd))
         }
     } catch (t: Throwable) {
         if (t is kotlinx.coroutines.CancellationException) throw t
-        if (head == "screenshot") errBytes("screenshot-failed:" + t.javaClass.getSimpleName() + ":" + t.message)
+        if (head.startsWith("screenshot")) errBytes("screenshot-failed:" + t.javaClass.getSimpleName() + ":" + t.message)
         else utf8("ERR:INTERNAL:dump-failed:" + t.javaClass.getSimpleName() + ":" + t.message)
     }
 
