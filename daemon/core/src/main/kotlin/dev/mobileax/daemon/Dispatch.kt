@@ -92,7 +92,8 @@ internal class Dispatch(
                     in GESTURES -> c.send(gestures(s).handle(head, cmd)!!)
                     in ON_MAIN -> c.send(s.respond(head, cmd) ?: unknown(head))
                     // by_* and xpath_* wait (and by_* injects gestures) synchronously: off the bounded Work pool.
-                    else -> c.send(withContext(if (head.startsWith("by_") || head.startsWith("xpath_")) Loop.Blocking else Loop.Work) {
+                    // by_/xpath_ and the selector actions may wait on the screen (set_text up to [Lookup.BUDGET_MS]).
+                    else -> c.send(withContext(if (head.startsWith("by_") || head.startsWith("xpath_") || head in WAITING) Loop.Blocking else Loop.Work) {
                         s.respond(head, cmd)
                     } ?: unknown(head))
                 }
@@ -176,6 +177,8 @@ internal class Dispatch(
         val READY = "ready".toByteArray()
         /** screenshot_diff's `since` frame: a native-size frame in 8 px tiles is ~650 KB of base64. */
         const val MAX_SINCE = 1 shl 20
+        /** Node actions that look again on a miss, so may block ~1 s. */
+        val WAITING = setOf("node_set_text", "paste", "submit")
         val GESTURES = setOf("tap", "swipe", "down", "move", "up", "scroll", "key", "text", "swipe_dir", "pinch",
             "wait_for_idle", "event_seq", "settle", "settle_dump", "wait_for_text", "wait_for_activity", "tap_and_dump", "tap_and_settle")
         /** Cheap, bounded calls answered straight from the looper. */

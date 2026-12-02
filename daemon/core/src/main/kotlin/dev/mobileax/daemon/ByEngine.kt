@@ -98,6 +98,47 @@ internal class ByEngine(private val ua: UiAutomation, private val ctx: Context, 
         return try { found?.accessibilityNodeInfo } catch (_: Throwable) { null }
     }
 
+    /**
+     * [first], looked for again for up to [budgetMs] if it misses (see
+     * [Lookup]). Blocks: call off the main looper. A miss is logged with what
+     * the windows held, so a rare one can be told apart later.
+     */
+    fun firstSoon(query: String, budgetMs: Long = Lookup.BUDGET_MS): AccessibilityNodeInfo? {
+        val q = Query.parse(query)
+        var missed: String? = null
+        val start = System.currentTimeMillis()
+        val hit = Lookup.retry(budgetMs, System::currentTimeMillis, { ms ->
+            kotlinx.coroutines.runBlocking(Loop.Main) { events.waits.awaitEvent(ms) }
+        }) {
+            first(q) ?: run { if (missed == null) missed = describeMiss(query); null }
+        }
+        missed?.let {
+            val took = System.currentTimeMillis() - start
+            Logx.w(if (hit != null) "by: '$query' missed, then found after $took ms; at the miss: $it"
+                   else "by: '$query' not found in $took ms; at the first miss: $it")
+        }
+        return hit
+    }
+
+    /** The windows, and for an `id=`/`res=` query each node with that id and whether it is visible. */
+    private fun describeMiss(query: String): String = try {
+        val id = Regex("""(?:^|\s)(?:id|res)=(\S+:id/\S+)""").find(query)?.groupValues?.get(1)
+        val sb = StringBuilder("active=${ua.rootInActiveWindow?.windowId}")
+        for (w in ua.windows.orEmpty()) {
+            val root = try { w.root } catch (_: Throwable) { null }
+            sb.append(" | w${w.id} type=${w.type} active=${w.isActive} root=${root != null}")
+            if (id != null) root?.findAccessibilityNodeInfosByViewId(id)?.forEach { n ->
+                val b = android.graphics.Rect().also { n.getBoundsInScreen(it) }
+                sb.append(" [$id visible=${n.isVisibleToUser} bounds=${b.toShortString()}")
+                n.refresh()
+                sb.append(" refreshed visible=${n.isVisibleToUser}]")
+            }
+        }
+        sb.toString()
+    } catch (t: Throwable) {
+        "describe failed: ${t.javaClass.simpleName}: ${t.message}"
+    }
+
     private fun find(q: Query): List<UiObject2> {
         val w = q.window ?: return device.findObjects(q.node)
         return device.findWindows(w).flatMap { it.findObjects(q.node) }

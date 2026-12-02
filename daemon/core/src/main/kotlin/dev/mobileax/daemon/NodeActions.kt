@@ -15,6 +15,7 @@ import java.util.Deque
  * node_scroll class=androidx.recyclerview.widget.RecyclerView dir=forward
  *
  * Selectors are by: queries ([ByEngine], prefix optional), visible nodes only.
+ * set_text, paste and submit look again for up to a second on a miss ([Lookup]).
  * 
  * Faster and more reliable than coordinate gestures: no virtual-keyboard
  * round-trip, no race with layout animations, no chance of an overlapping
@@ -54,7 +55,8 @@ internal class NodeActions(private val ua: UiAutomation, private val by: ByEngin
             }
             return if (ok) ok("ok set_text") else err("set_text-rejected")
         }
-        return perform(selectorStr, AccessibilityNodeInfo.ACTION_SET_TEXT, args, "set_text")
+        // The host found this field in its dump just now: a miss gets a second look.
+        return perform(selectorStr, AccessibilityNodeInfo.ACTION_SET_TEXT, args, "set_text", Lookup.BUDGET_MS)
     }
 
     fun scroll(selectorStr: String, dir: String?): ByteArray? {
@@ -112,7 +114,7 @@ internal class NodeActions(private val ua: UiAutomation, private val by: ByEngin
             target = findInputFocus()
             if (target == null) return err("no-focused-input")
         } else {
-            target = try { by.first(selectorStr) } catch (e: IllegalArgumentException) {
+            target = try { by.firstSoon(selectorStr) } catch (e: IllegalArgumentException) {
                 return err("bad-selector:" + e.message)
             }
             if (target == null) return err("not-found:$selectorStr")
@@ -140,7 +142,7 @@ internal class NodeActions(private val ua: UiAutomation, private val by: ByEngin
             target = findInputFocus()
             if (target == null) return err("no-focused-input")
         } else {
-            target = try { by.first(selectorStr) } catch (e: IllegalArgumentException) {
+            target = try { by.firstSoon(selectorStr) } catch (e: IllegalArgumentException) {
                 return err("bad-selector:" + e.message)
             }
             if (target == null) return err("not-found:$selectorStr")
@@ -170,9 +172,12 @@ internal class NodeActions(private val ua: UiAutomation, private val by: ByEngin
         selectorStr: String,
         action: Int,
         args: Bundle?,
-        opName: String?
+        opName: String?,
+        budgetMs: Long = 0,
     ): ByteArray? {
-        val n = try { by.first(selectorStr) } catch (e: IllegalArgumentException) {
+        // budgetMs 0 for clicks: a caller (tap "text") takes not-found as its
+        // cue to tap the bounds instead, and must get it at once.
+        val n = try { if (budgetMs > 0) by.firstSoon(selectorStr, budgetMs) else by.first(selectorStr) } catch (e: IllegalArgumentException) {
             return err("bad-selector:" + e.message)
         } ?: return err("not-found:$selectorStr")
         val ok: Boolean
