@@ -4,7 +4,7 @@ import android.graphics.Bitmap
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.IOException
-import kotlin.math.min
+import java.nio.IntBuffer
 
 /**
  * Tile-based JPEG-diff streamer.
@@ -18,6 +18,10 @@ import kotlin.math.min
  * a delta containing only the changed tiles. Idle keep-alive (every
  * [.IDLE_INTERVAL_MS]) sends a 3-byte empty delta so the viewer
  * can detect disconnects without burning bandwidth on a static screen.
+ *
+ * A frame the mirror hasn't replaced since the last packet ([Screenshot.Mirror.frameSeq])
+ * is not read at all. A new one is copied out once and compared with the
+ * last frame sent, tile by tile ([TileDiff]).
  */
 internal class TileStreamer(private val mirror: Screenshot.Mirror, quality: Int, tileEdge: Int) {
     private val quality: Int = if (quality in 1..100) quality else 80
@@ -26,11 +30,16 @@ internal class TileStreamer(private val mirror: Screenshot.Mirror, quality: Int,
     // Per-stream state, lazily sized in initIfNeeded().
     private var srcW = -1
     private var srcH = -1
+    private var rowPix = -1
+    private var bufRows = -1
     private var tilesX = 0
     private var tilesY = 0
     private var totalTiles = 0
-    private lateinit var prevHashes: IntArray
-    private var tilePix: IntArray? = null
+    /** The frame's pixels (row stride [rowPix]) and the last frame sent. */
+    private var cur = IntArray(0)
+    private var prev = IntArray(0)
+    /** frameSeq of the last frame sent; -1 before the first. */
+    private var lastSeq = -1L
     private lateinit var changedIdx: IntArray
     private lateinit var changedW: IntArray
     private lateinit var changedH: IntArray
@@ -51,30 +60,15 @@ internal class TileStreamer(private val mirror: Screenshot.Mirror, quality: Int,
         }
         val dispW = mirror.outW
         val dispH = mirror.outH
-        initIfNeeded(dispW, dispH)
+        val seq = mirror.frameSeq
+        // A new size (rotation, a recreated mirror) can't be diffed against the old frame.
+        val force = initIfNeeded(dispW, dispH, bmp.width, bmp.height) || forceKeyframe
+        if (!force && seq == lastSeq) return EMPTY_DELTA
 
-        // Hash every tile; collect changed.
-        var changed = 0
-        for (row in 0..<tilesY) {
-            val ty = row * tileEdge
-            val th = min(tileEdge, dispH - ty)
-            for (col in 0..<tilesX) {
-                val tx = col * tileEdge
-                val tw = min(tileEdge, dispW - tx)
-                bmp.getPixels(tilePix!!, 0, tw, tx, ty, tw, th)
-                val hh: Int = arrayHash(tilePix!!, tw * th)
-                val idx = row * tilesX + col
-                if (forceKeyframe || hh != prevHashes[idx]) {
-                    prevHashes[idx] = hh
-                    changedIdx[changed] = idx
-                    changedW[changed] = tw
-                    changedH[changed] = th
-                    changed++
-                }
-            }
-        }
+        bmp.copyPixelsToBuffer(IntBuffer.wrap(cur))
+        val changed = TileDiff.changed(cur, prev, rowPix, dispW, dispH, tileEdge, force, changedIdx, changedW, changedH)
 
-        val keyframe = forceKeyframe || (changed * 2 >= totalTiles)
+        val keyframe = force || (changed * 2 >= totalTiles)
         packetBuf.reset()
         val dos = DataOutputStream(packetBuf)
         try {
@@ -88,6 +82,10 @@ internal class TileStreamer(private val mirror: Screenshot.Mirror, quality: Int,
             // forces us to handle it.
             return EMPTY_DELTA
         }
+        val t = prev
+        prev = cur
+        cur = t
+        lastSeq = seq
         return packetBuf.toByteArray()
     }
 
@@ -135,19 +133,26 @@ internal class TileStreamer(private val mirror: Screenshot.Mirror, quality: Int,
         }
     }
 
-    private fun initIfNeeded(w: Int, h: Int) {
-        if (w == srcW && h == srcH && tilePix != null) return
+    /**
+     * Sizes the per-stream state for a [w]×[h] frame held in a [stride]×[rows]
+     * bitmap (copyPixelsToBuffer copies all of it); true when it changed.
+     */
+    private fun initIfNeeded(w: Int, h: Int, stride: Int, rows: Int): Boolean {
+        if (w == srcW && h == srcH && stride == rowPix && rows == bufRows) return false
         srcW = w
         srcH = h
+        rowPix = stride
+        bufRows = rows
         tilesX = (w + tileEdge - 1) / tileEdge
         tilesY = (h + tileEdge - 1) / tileEdge
         totalTiles = tilesX * tilesY
-        prevHashes = IntArray(totalTiles)
         changedIdx = IntArray(totalTiles)
         changedW = IntArray(totalTiles)
         changedH = IntArray(totalTiles)
-        tilePix = IntArray(tileEdge * tileEdge)
+        cur = IntArray(stride * rows)
+        prev = IntArray(stride * rows)
         Logx.i("tilejpeg: stream ${w}x$h tile=$tileEdge ($tilesX x $tilesY = $totalTiles tiles), q=$quality")
+        return true
     }
 
     companion object {
@@ -155,12 +160,6 @@ internal class TileStreamer(private val mirror: Screenshot.Mirror, quality: Int,
         private const val DEFAULT_TILE = 128
         private const val TYPE_DELTA: Byte = 0
         private const val TYPE_KEYFRAME: Byte = 1
-
-        private fun arrayHash(a: IntArray, count: Int): Int {
-            var h = 1
-            for (i in 0..<count) h = 31 * h + a[i]
-            return h
-        }
 
         /** Pre-built 3-byte empty-delta packet (type=0, num_tiles=0).  */
         private val EMPTY_DELTA = byteArrayOf(TYPE_DELTA, 0, 0)
