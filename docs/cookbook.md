@@ -419,7 +419,8 @@ Python (works the same on Windows):
 ```python
 import json, subprocess, sys
 
-mcp = subprocess.Popen(["mobax", "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+mcp = subprocess.Popen(["mobax", "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                       text=True, encoding="utf-8")  # replies are UTF-8 whatever the locale
 next_id = 0
 
 def call(name, **args):
