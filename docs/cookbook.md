@@ -353,6 +353,131 @@ match r.returncode:
     case 3: raise TimeoutError("tap timed out")
 ```
 
+## Scripts that see what the agent sees
+
+When a script needs the replies an agent gets from the MCP server — what
+changed after each action, `@N` rows it can act on next — while it also
+calls HTTP endpoints, adb or anything else, run `mobax mcp` as a child
+process and talk to it over stdin and stdout. Loops and branches then live
+in the script, with no model round trip per step.
+
+Each request is one JSON line; no `initialize` is needed first. Tool names
+and arguments are the MCP tools' (`ui`, `tap`, `fill`, `go`, `watch`, …):
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tap","arguments":{"target":"Sign in"}}}
+```
+
+- One JSON line goes each way. Calls can finish out of order, so match a
+  reply to its request by `id` (or send one call at a time).
+- `result.isError` says whether the call failed; the text is
+  `result.content[0].text`. A malformed call gets a JSON-RPC `error`.
+- The process keeps the device connection and the last screen between
+  calls, so replies are diffs and `@N` refs stay usable, as for an agent.
+- Pick the device with a `device` argument or `mobax mcp --device SERIAL`.
+- Close stdin to stop; calls in flight finish first. Logs go to stderr.
+
+Node (works the same on Windows):
+
+```js
+import { spawn } from "node:child_process";
+import readline from "node:readline";
+
+const mcp = spawn("mobax", ["mcp"], { stdio: ["pipe", "pipe", "inherit"] });
+const waiting = new Map();
+let next = 1;
+readline.createInterface({ input: mcp.stdout }).on("line", (line) => {
+  const msg = JSON.parse(line);
+  waiting.get(msg.id)?.(msg);
+  waiting.delete(msg.id);
+});
+
+// One tool call; resolves with the reply text, throws on an error reply.
+function call(name, args = {}) {
+  const id = next++;
+  mcp.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } }) + "\n");
+  return new Promise((resolve, reject) => waiting.set(id, (msg) => {
+    const text = msg.result?.content?.[0]?.text ?? msg.error?.message;
+    msg.result && !msg.result.isError ? resolve(text) : reject(new Error(text));
+  }));
+}
+
+try {
+  await fetch("http://localhost:8080/test/reset", { method: "POST" });
+  console.log(await call("ui"));
+  console.log(await call("tap", { target: "Sign in" }));
+} catch (e) {
+  console.error(e.message);
+  process.exitCode = 1;
+} finally {
+  mcp.stdin.end();
+}
+```
+
+Python (works the same on Windows):
+
+```python
+import json, subprocess, sys
+
+mcp = subprocess.Popen(["mobax", "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+next_id = 0
+
+def call(name, **args):
+    """One tool call; returns the reply text, raises on an error reply."""
+    global next_id
+    next_id += 1
+    mcp.stdin.write(json.dumps({"jsonrpc": "2.0", "id": next_id, "method": "tools/call",
+                                "params": {"name": name, "arguments": args}}) + "\n")
+    mcp.stdin.flush()
+    for line in mcp.stdout:
+        msg = json.loads(line)
+        if msg.get("id") == next_id:
+            if "error" in msg:
+                raise RuntimeError(msg["error"]["message"])
+            text = msg["result"]["content"][0]["text"]
+            if msg["result"]["isError"]:
+                raise RuntimeError(text)
+            return text
+    raise RuntimeError("mobax mcp exited")
+
+try:
+    print(call("ui"))
+    print(call("fill", selector="#email", text="you@example.com"))
+except RuntimeError as e:
+    print(e, file=sys.stderr)
+    sys.exit(1)
+finally:
+    mcp.stdin.close()
+    mcp.wait()
+```
+
+Bash (Unix; named pipes rather than `coproc`, so macOS's bash 3.2 runs it;
+needs `jq`; one call at a time):
+
+```bash
+#!/usr/bin/env bash
+set -eu
+dir=$(mktemp -d); mkfifo "$dir/in" "$dir/out"
+mobax mcp <"$dir/in" >"$dir/out" &
+exec 3>"$dir/in" 4<"$dir/out"
+trap 'exec 3>&-; wait; rm -rf "$dir"' EXIT
+id=0
+
+# call TOOL [JSON-ARGS]: prints the reply text; returns 1 on an error reply.
+call() {
+  id=$((id + 1)); local args=${2:-'{}'}
+  printf '{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"%s","arguments":%s}}\n' \
+    "$id" "$1" "$args" >&3
+  IFS= read -r reply <&4
+  jq -r '.result.content[0].text // .error.message' <<<"$reply"
+  jq -e '.result.isError == false' <<<"$reply" >/dev/null
+}
+
+curl -fsS -X POST http://localhost:8080/test/reset
+call ui
+call go '{"key":"home"}'
+```
+
 ## Batch scripts
 
 For longer flows where the per-call socket churn matters, `mobax run` reads
