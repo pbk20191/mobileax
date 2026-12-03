@@ -66,7 +66,9 @@ connected). `observe: false` skips an action's settle and reply. \
 `open`, `swipe` and x,y `tap` at another display; there, tap by the x,y \
 `ui` lists.\n\
 \n\
-Steps you already know (tap a field, fill it, press enter): send one `batch`.\n\
+Steps you already know (tap a field, fill it, press enter): send one `batch`. \
+For loops or branches, write a script that runs `mobax mcp` and sends these \
+same calls (see docs/cookbook.md).\n\
 \n\
 To wait, use `watch` (any change, or `until` some text shows) or `wait` (a \
 selector), not repeated `ui`: the device pushes changes. Use `screenshot` only \
@@ -1949,6 +1951,14 @@ mod tests {
         assert!(r.contains(r#""id":"a""#) && r.contains(PROTOCOL_VERSIONS[0]), "{r}");
     }
 
+    /// Scripts send `tools/call` straight away, with no `initialize` first
+    /// (cookbook: "Scripts that see what the agent sees").
+    #[test]
+    fn tools_call_needs_no_initialize() {
+        let r = handle(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mobax","arguments":{"args":["tui"]}}}"#, &Engine::new(&[])).unwrap();
+        assert!(r.contains(r#""result""#) && r.contains(r#""isError":true"#) && !r.contains(r#""error":"#), "{r}");
+    }
+
     /// scripts/agent-bench.py's yardstick: ASCII chars / 4 (rounded up) + one per other char.
     fn approx_tokens(s: &str) -> usize {
         let ascii = s.chars().filter(|c| c.is_ascii()).count();
@@ -1961,9 +1971,10 @@ mod tests {
         // were 311 + 2668 before trimming (the bench counts tools/list with
         // JSON spacing; the raw reply here is a little smaller). Raise only with a reason.
         // 1900 → 1920: screenshot's `diff` (~19 tokens), which saves an image per repeat shot.
+        // 1920 → 2000: the hint that loops and branches belong in a script over `mobax mcp` (~27 tokens).
         let list = handle(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#, &Engine::new(&[])).unwrap();
         let cost = approx_tokens(INSTRUCTIONS) + approx_tokens(&list);
-        assert!(cost <= 1920,"instructions + tools/list = {cost} approx tokens");
+        assert!(cost <= 2000,"instructions + tools/list = {cost} approx tokens");
     }
 
     #[test]
