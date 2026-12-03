@@ -361,6 +361,9 @@ calls HTTP endpoints, adb or anything else, run `mobax mcp` as a child
 process and talk to it over stdin and stdout. Loops and branches then live
 in the script, with no model round trip per step.
 
+`mobax mcp --help` prints this offline, with every tool and its arguments
+(`mobax mcp --help TOOL` for one).
+
 Each request is one JSON line; no `initialize` is needed first. Tool names
 and arguments are the MCP tools' (`ui`, `tap`, `fill`, `go`, `watch`, …):
 

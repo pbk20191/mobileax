@@ -91,6 +91,7 @@ More verbs:
               mobax act --tap … --until … one-shot tap-then-verify composite
               mobax fan SERIAL,SERIAL -- VERB    parallel per-device
               mobax mcp [--device SERIAL]  MCP server on stdio (tools for each verb)
+              mobax mcp --help [TOOL]      drive it from a script; its tools
 
 Exit codes:
   0  ok

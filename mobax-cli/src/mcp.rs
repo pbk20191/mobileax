@@ -68,7 +68,7 @@ connected). `observe: false` skips an action's settle and reply. \
 \n\
 Steps you already know (tap a field, fill it, press enter): send one `batch`. \
 For loops or branches, write a script that runs `mobax mcp` and sends these \
-same calls (see docs/cookbook.md).\n\
+same calls (`mobax mcp --help`).\n\
 \n\
 To wait, use `watch` (any change, or `until` some text shows) or `wait` (a \
 selector), not repeated `ui`: the device pushes changes. Use `screenshot` only \
