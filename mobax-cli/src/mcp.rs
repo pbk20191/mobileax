@@ -78,6 +78,19 @@ An error starts with ERR:CODE and says what to do next.";
 /// `mobax mcp [GLOBAL OPTIONS]`: serves until stdin closes. The options
 /// (e.g. `--device SERIAL`, `--port N`) apply to every tool call.
 pub(crate) fn serve(global: &[String]) -> io::Result<()> {
+    // `--help [TOOL]` anywhere: print and leave without reading stdin.
+    if let Some(topic) = help_topic(global) {
+        match help(topic) {
+            Ok(h) => {
+                let _ = io::stdout().write_all(h.as_bytes());
+                return Ok(());
+            }
+            Err(e) => {
+                let _ = writeln!(io::stderr(), "{e}");
+                std::process::exit(2);
+            }
+        }
+    }
     let engine = Arc::new(Engine::new(global));
     let out = Arc::new(Mutex::new(io::stdout()));
     let workers = Workers::new(WORKERS);
@@ -100,6 +113,126 @@ pub(crate) fn serve(global: &[String]) -> io::Result<()> {
     // stdin closed: let calls in flight finish and reply.
     workers.join();
     Ok(())
+}
+
+/// The cookbook recipe with Node, Python and Bash clients.
+const COOKBOOK_SCRIPTS: &str = "https://pbk20191.github.io/mobileax/cookbook/#scripts-that-see-what-the-agent-sees";
+
+/// `Some(topic)` when `--help` / `-h` is among the args; the topic is the
+/// first argument after it that isn't an option.
+fn help_topic(args: &[String]) -> Option<Option<&str>> {
+    let at = args.iter().position(|a| a == "--help" || a == "-h")?;
+    Some(args[at + 1..].iter().map(String::as_str).find(|a| !a.starts_with('-')))
+}
+
+const HELP_HEAD: &str = r#"mobax mcp [--device SERIAL] — MCP server on stdin/stdout.
+
+MCP hosts (Claude Code, Claude Desktop, …) start it themselves. A script can
+drive it too: start `mobax mcp` as a child process, write one JSON request per
+line to its stdin, read one JSON reply per line from its stdout. Replies are
+the ones an agent gets: what changed after each action, @N rows to act on.
+No `initialize` is needed first:
+
+  {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tap","arguments":{"target":"Sign in"}}}
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"…"}],"isError":false}}
+
+- Calls can finish out of order: match a reply to its request by `id`,
+  or send one call at a time.
+- `result.isError` is true when the call failed; its text starts ERR:CODE.
+  `result.content` holds text parts, and image parts for `screenshot`
+  ({"type":"image","mimeType":"image/jpeg","data":<base64>}).
+  A malformed call gets a JSON-RPC `error` instead of a `result`.
+- Call `use` first if the daemon may not be running on the device.
+- Pick the device with `--device SERIAL` or a `device` argument.
+- Is it on screen right now? `wait` with `timeout_ms: 0`.
+- Close stdin to stop; calls in flight finish first. Logs go to stderr.
+
+Python (UTF-8 whatever the locale; one call at a time):
+
+  import json, subprocess
+  mcp = subprocess.Popen(["mobax", "mcp"], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, text=True, encoding="utf-8")
+  def call(name, **args):
+      mcp.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                  "params": {"name": name, "arguments": args}}) + "\n")
+      mcp.stdin.flush()
+      r = json.loads(mcp.stdout.readline())
+      text = "\n".join(c["text"] for c in r.get("result", {}).get("content", []) if c["type"] == "text")
+      if "error" in r or r["result"]["isError"]:
+          raise RuntimeError(text or r["error"]["message"])
+      return text
+  print(call("ui"))
+  mcp.stdin.close(); mcp.wait()
+
+Node, Python and Bash clients with error handling:
+"#;
+
+/// What the shared arguments mean; their schemas carry no description (the
+/// instructions say it once per session instead).
+const SHARED_ARGS: &[(&str, &str)] = &[
+    ("device", "adb serial; default: the one `use` connected"),
+    ("timeout_ms", "how long to wait, default 10000; 0 looks once"),
+    ("observe", "false skips the settle and the reply"),
+    ("display", "display id, 0 = main"),
+];
+
+/// `mobax mcp --help [TOOL]`: how to drive the server from a script, and
+/// its tools (from the same table `tools/list` serves).
+fn help(topic: Option<&str>) -> Result<String, String> {
+    let names = || tools().iter().map(|t| t.name).collect::<Vec<_>>().join(", ");
+    // (name, type, required, description) for each argument.
+    let args_of = |t: &Tool| -> Vec<(String, String, bool, String)> {
+        let schema = json::parse(t.schema).unwrap_or(Value::Null);
+        let required: Vec<&str> = json::obj_get(&schema, "required")
+            .and_then(json::as_arr)
+            .map(|r| r.iter().filter_map(json::as_str).collect())
+            .unwrap_or_default();
+        let Some(Value::Obj(props)) = json::obj_get(&schema, "properties") else { return vec![] };
+        props
+            .iter()
+            .map(|(k, v)| {
+                let ty = json::obj_get(v, "type").and_then(json::as_str).unwrap_or("any").to_string();
+                let mut desc = json::obj_get(v, "description")
+                    .and_then(json::as_str)
+                    .or_else(|| SHARED_ARGS.iter().find(|(n, _)| n == k).map(|(_, d)| *d))
+                    .unwrap_or("")
+                    .to_string();
+                if let Some(e) = json::obj_get(v, "enum").and_then(json::as_arr) {
+                    let e: Vec<&str> = e.iter().filter_map(json::as_str).collect();
+                    desc = format!("{desc}{}one of {}", if desc.is_empty() { "" } else { "; " }, e.join(", "));
+                }
+                (k.clone(), ty, required.contains(&k.as_str()), desc)
+            })
+            .collect()
+    };
+    if let Some(name) = topic {
+        let t = tools()
+            .iter()
+            .find(|t| t.name == name)
+            .ok_or_else(|| format!("mobax mcp: no tool \"{name}\"; tools: {}", names()))?;
+        let mut out = format!("{} — {}\n\nArguments (* required):\n", t.name, t.description);
+        let args = args_of(t);
+        if args.is_empty() {
+            out.push_str("  (none)\n");
+        }
+        for (k, ty, req, desc) in args {
+            out.push_str(&format!("  {:<12} {:<8} {}\n", format!("{k}{}", if req { "*" } else { "" }), ty, desc));
+        }
+        return Ok(out);
+    }
+    let mut out = format!("{HELP_HEAD}  {COOKBOOK_SCRIPTS}\n\nTools (* required argument; `mobax mcp --help TOOL` for one):\n");
+    for t in tools() {
+        let args: Vec<String> = args_of(t)
+            .into_iter()
+            .map(|(k, _, req, _)| format!("{k}{}", if req { "*" } else { "" }))
+            .collect();
+        // First sentence; "e.g. " doesn't end one.
+        let d = t.description;
+        let end = d.match_indices(". ").map(|(i, _)| i).find(|&i| !d[..i].ends_with("e.g")).unwrap_or(d.len());
+        let first = d[..end].trim_end_matches('.');
+        out.push_str(&format!("  {:<8} {} — {}\n", t.name, args.join(" "), first));
+    }
+    Ok(out)
 }
 
 /// Tool calls running at once; more wait in the queue. A blocked `wait`
@@ -1949,6 +2082,41 @@ mod tests {
         assert!(r.contains(r#""protocolVersion":"2025-03-26""#), "{r}");
         let r = handle(r#"{"jsonrpc":"2.0","id":"a","method":"initialize","params":{"protocolVersion":"1999-01-01"}}"#, &Engine::new(&[])).unwrap();
         assert!(r.contains(r#""id":"a""#) && r.contains(PROTOCOL_VERSIONS[0]), "{r}");
+    }
+
+    #[test]
+    fn help_lists_every_tool() {
+        let h = help(None).unwrap();
+        for t in tools() {
+            assert!(h.contains(t.name), "{} missing:\n{h}", t.name);
+        }
+        for s in ["tools/call", "timeout_ms", COOKBOOK_SCRIPTS] {
+            assert!(h.contains(s), "{s} missing:\n{h}");
+        }
+    }
+
+    #[test]
+    fn help_marks_required_args() {
+        let h = help(None).unwrap();
+        let line = |name: &str| h.lines().find(|l| l.trim_start().starts_with(&format!("{name} "))).unwrap_or_else(|| panic!("no {name} line:\n{h}")).to_string();
+        assert!(line("wait").contains("target*"), "{}", line("wait"));
+        assert!(!line("ui").contains('*'), "{}", line("ui"));
+    }
+
+    #[test]
+    fn help_for_one_tool() {
+        let h = help(Some("fill")).unwrap();
+        assert!(h.contains("selector") && h.contains("text") && h.contains("string"), "{h}");
+        let e = help(Some("nope")).unwrap_err();
+        assert!(e.contains("nope") && e.contains("tap"), "{e}");
+    }
+
+    #[test]
+    fn help_flag_found_anywhere() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(help_topic(&a(&["--device", "X", "--help"])), Some(None));
+        assert_eq!(help_topic(&a(&["-h", "fill"])), Some(Some("fill")));
+        assert_eq!(help_topic(&a(&["--device", "X"])), None);
     }
 
     /// Scripts send `tools/call` straight away, with no `initialize` first
