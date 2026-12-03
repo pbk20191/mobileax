@@ -1,0 +1,929 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A millisecond-latency CLI for driving Android devices. Built for LLM agents and shell scripts.">
+      
+      
+      
+        <link rel="canonical" href="https://pbk20191.github.io/mobileax/superpowers/plans/2026-12-02-tile-diff/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>stream_tilejpeg 직접 비교 변경 감지 Implementation Plan - mobileAX</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  
+  
+  
+  
+  
+  
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="stream_tilejpeg 직접 비교 변경 감지 Implementation Plan - mobileAX">
+  <meta property="og:description" content="A millisecond-latency CLI for driving Android devices. Built for LLM agents and shell scripts.">
+  <meta property="og:url" content="https://pbk20191.github.io/mobileax/superpowers/plans/2026-12-02-tile-diff/">
+  <meta property="og:site_name" content="mobileAX">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="stream_tilejpeg 직접 비교 변경 감지 Implementation Plan - mobileAX">
+  <meta name="twitter:description" content="A millisecond-latency CLI for driving Android devices. Built for LLM agents and shell scripts.">
+  
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    "headline": "stream_tilejpeg \uc9c1\uc811 \ube44\uad50 \ubcc0\uacbd \uac10\uc9c0 Implementation Plan",
+    "description": "A millisecond-latency CLI for driving Android devices. Built for LLM agents and shell scripts.",
+    "url": "https://pbk20191.github.io/mobileax/superpowers/plans/2026-12-02-tile-diff/",
+    
+    "publisher": {
+      "@type": "Organization",
+      "name": "mobileAX",
+      "url": "https://pbk20191.github.io/mobileax/"
+    }
+  }
+  </script>
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="black" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#stream_tilejpeg-implementation-plan" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../../.." title="mobileAX" class="md-header__button md-logo" aria-label="mobileAX" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            mobileAX
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              stream_tilejpeg 직접 비교 변경 감지 Implementation Plan
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="black" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/pbk20191/mobileax" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    pbk20191/mobileax
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../.." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../../architecture/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Architecture
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../../benchmark/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Benchmark
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../../cookbook/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Cookbook
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../../emulator/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Emulators
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../../sharp-edges/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Sharp edges
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../../wire/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Wire reference
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../../.." title="mobileAX" class="md-nav__button md-logo" aria-label="mobileAX" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    mobileAX
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/pbk20191/mobileax" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    pbk20191/mobileax
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../benchmark/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmark
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../cookbook/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cookbook
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../emulator/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Emulators
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../sharp-edges/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sharp edges
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../wire/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Wire reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#global-constraints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Global Constraints
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#review-focus" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Review Focus
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Review Focus">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#task-1-tilediffchanged" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 1: 순수 비교 함수 TileDiff.changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-2-tilestreamer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 2: TileStreamer에 연결
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 3: 기기 검증
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="stream_tilejpeg-implementation-plan"><code>stream_tilejpeg</code> 직접 비교 변경 감지 Implementation Plan<a class="headerlink" href="#stream_tilejpeg-implementation-plan" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p><strong>For agentic workers:</strong> REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (<code>- [ ]</code>) syntax for tracking.</p>
+</blockquote>
+<p><strong>Goal:</strong> <code>TileStreamer</code>의 타일 변경 감지를 <code>getPixels</code>+해시에서 <code>frameSeq</code> 선검사 + <code>int[]</code> 직접 비교로 바꾼다.</p>
+<p><strong>Architecture:</strong> 비교 루프는 Android 의존이 없는 순수 함수 <code>TileDiff.changed</code>로 떼어 JVM 단위 테스트로 고정한다. <code>TileStreamer</code>는 프레임 번호가 그대로면 픽셀을 읽지 않고, 새 프레임이면 <code>copyPixelsToBuffer</code>로 <code>int[]</code>에 꺼내 <code>TileDiff.changed</code>를 부른다. 인코딩과 와이어 포맷은 그대로다.</p>
+<p><strong>Tech Stack:</strong> Kotlin, Android Gradle Plugin (library), JUnit 4.13.2 (<code>testImplementation</code>, 로컬 JVM 테스트).</p>
+<p><strong>Spec:</strong> <code>docs/superpowers/specs/2026-12-02-tile-diff-design.md</code></p>
+<h2 id="global-constraints">Global Constraints<a class="headerlink" href="#global-constraints" title="Permanent link">&para;</a></h2>
+<ul>
+<li>와이어 포맷(<code>DELTA</code>/<code>KEYFRAME</code> 패킷, <code>EMPTY_DELTA</code> 3바이트)과 호스트 코드는 바꾸지 않는다.</li>
+<li><code>writeKeyframe</code>/<code>writeDelta</code>(JPEG 인코딩)는 바꾸지 않는다.</li>
+<li><code>Bitmap</code> 참조를 <code>withFrame</code> 블록 밖으로 들고 나가지 않는다.</li>
+<li>이전 프레임은 <code>int[]</code> 복사본으로만 보관한다.</li>
+<li>NDK, 새 런타임 의존성을 추가하지 않는다(테스트 의존성 <code>junit:junit:4.13.2</code>만 추가).</li>
+<li><code>minSdk = 28</code> 유지. 쓰는 API(<code>Bitmap.copyPixelsToBuffer</code>, <code>IntBuffer.wrap</code>)는 API 1부터 있다.</li>
+</ul>
+<h2 id="review-focus">Review Focus<a class="headerlink" href="#review-focus" title="Permanent link">&para;</a></h2>
+<ol>
+<li>줄 간격이 화면보다 넓은 비트맵(<code>bmp.width &gt; outW</code>): 오프셋은 <code>rowPix = bmp.width</code>로 계산해야 하고, 화면 밖 패딩 열의 차이는 무시돼야 한다. → Task 1 <code>ignoresPaddingPastWidth</code>.</li>
+<li>마지막 열·행의 잘린 타일(너비/높이가 타일 크기로 나눠떨어지지 않음): 잘린 크기가 <code>outW</code>/<code>outH</code>에 들어가야 한다. → Task 1 <code>edgeTilesAreClipped</code>.</li>
+<li>타일의 마지막 픽셀만 바뀐 경우: 조기 종료가 타일 끝까지 읽어야 잡힌다. → Task 1 <code>detectsLastPixelOfTile</code>.</li>
+<li>회전 등으로 프레임 크기가 바뀐 직후: 이전 배열과 비교하면 안 되고 keyframe이어야 한다. → Task 2 Step 3 (크기 변화 시 배열 재생성 + keyframe 강제), Task 3 Step 3에서 회전으로 확인.</li>
+<li>첫 패킷 전에 프레임이 없을 때(<code>bmp == null</code>): 지금처럼 <code>EMPTY_DELTA</code>. → Task 2 Step 3에서 기존 분기 유지.</li>
+</ol>
+<hr />
+<h3 id="task-1-tilediffchanged">Task 1: 순수 비교 함수 <code>TileDiff.changed</code><a class="headerlink" href="#task-1-tilediffchanged" title="Permanent link">&para;</a></h3>
+<p><strong>Files:</strong>
+- Create: <code>daemon/core/src/main/kotlin/dev/mobileax/daemon/TileDiff.kt</code>
+- Create: <code>daemon/core/src/test/kotlin/dev/mobileax/daemon/TileDiffTest.kt</code>
+- Modify: <code>daemon/core/build.gradle.kts</code> (dependencies 블록)</p>
+<p><strong>Interfaces:</strong>
+- Produces:
+  <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kd">internal</span><span class="w"> </span><span class="kd">object</span><span class="w"> </span><span class="nc">TileDiff</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">    </span><span class="cm">/**</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="cm">     * Tiles of a [w]×[h] frame (row stride [rowPix] pixels) where [cur] and [prev] differ,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="cm">     * or every tile when [all]. Writes tile index, width and height into [outIdx]/[outW]/[outH]</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="cm">     * in row-major order; returns how many.</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="cm">     */</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">    </span><span class="kd">fun</span><span class="w"> </span><span class="nf">changed</span><span class="p">(</span><span class="n">cur</span><span class="p">:</span><span class="w"> </span><span class="n">IntArray</span><span class="p">,</span><span class="w"> </span><span class="n">prev</span><span class="p">:</span><span class="w"> </span><span class="n">IntArray</span><span class="p">,</span><span class="w"> </span><span class="n">rowPix</span><span class="p">:</span><span class="w"> </span><span class="kt">Int</span><span class="p">,</span><span class="w"> </span><span class="n">w</span><span class="p">:</span><span class="w"> </span><span class="kt">Int</span><span class="p">,</span><span class="w"> </span><span class="n">h</span><span class="p">:</span><span class="w"> </span><span class="kt">Int</span><span class="p">,</span><span class="w"> </span><span class="n">tile</span><span class="p">:</span><span class="w"> </span><span class="kt">Int</span><span class="p">,</span><span class="w"> </span><span class="n">all</span><span class="p">:</span><span class="w"> </span><span class="kt">Boolean</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="w">                </span><span class="n">outIdx</span><span class="p">:</span><span class="w"> </span><span class="n">IntArray</span><span class="p">,</span><span class="w"> </span><span class="n">outW</span><span class="p">:</span><span class="w"> </span><span class="n">IntArray</span><span class="p">,</span><span class="w"> </span><span class="n">outH</span><span class="p">:</span><span class="w"> </span><span class="n">IntArray</span><span class="p">):</span><span class="w"> </span><span class="kt">Int</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">}</span>
+</code></pre></div>
+  타일 인덱스는 <code>row * tilesX + col</code>, <code>tilesX = (w + tile - 1) / tile</code>. 비교는 타일의 각 줄 <code>off = y * rowPix + tx</code>에서 <code>tw</code>픽셀, 첫 차이에서 다음 타일로.</p>
+<ul>
+<li>[ ] <strong>Step 1: 테스트 의존성 추가</strong></li>
+</ul>
+<p><code>daemon/core/build.gradle.kts</code>의 <code>dependencies</code>에 <code>testImplementation("junit:junit:4.13.2")</code>.</p>
+<ul>
+<li>[ ] <strong>Step 2: 실패하는 테스트 작성</strong> (<code>TileDiffTest.kt</code>, JUnit 4, 헬퍼 <code>frame(w, h, rowPix)</code>는 <code>IntArray(rowPix * h) { it }</code>)</li>
+</ul>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nd">@Test</span><span class="w"> </span><span class="kd">fun</span><span class="w"> </span><span class="nf">identicalFramesHaveNoChanges</span><span class="p">()</span><span class="w">      </span><span class="c1">// 300x200, tile 128 → 0</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="nd">@Test</span><span class="w"> </span><span class="kd">fun</span><span class="w"> </span><span class="nf">allReturnsEveryTileWithSizes</span><span class="p">()</span><span class="w">      </span><span class="c1">// 300x200, tile 128, all=true → 6; idx 0..5; outW = [128,128,44,128,128,44]; outH = [128,128,128,72,72,72]</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="nd">@Test</span><span class="w"> </span><span class="kd">fun</span><span class="w"> </span><span class="nf">detectsLastPixelOfTile</span><span class="p">()</span><span class="w">            </span><span class="c1">// 300x200: cur[127*300+127] 변경 → 1, outIdx[0]=0</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="nd">@Test</span><span class="w"> </span><span class="kd">fun</span><span class="w"> </span><span class="nf">edgeTilesAreClipped</span><span class="p">()</span><span class="w">               </span><span class="c1">// 300x200: cur[199*300+299] 변경 → 1, outIdx[0]=5, outW[0]=44, outH[0]=72</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="nd">@Test</span><span class="w"> </span><span class="kd">fun</span><span class="w"> </span><span class="nf">ignoresPaddingPastWidth</span><span class="p">()</span><span class="w">           </span><span class="c1">// w=300, rowPix=320, h=200: cur[10*320+310] 변경 → 0; cur[10*320+299] 변경 → 1, outIdx[0]=2</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="nd">@Test</span><span class="w"> </span><span class="kd">fun</span><span class="w"> </span><span class="nf">reportsTilesInRowMajorOrder</span><span class="p">()</span><span class="w">       </span><span class="c1">// 300x200: 타일 4와 1 안쪽 픽셀 변경 → 2, outIdx = [1,4]</span>
+</code></pre></div>
+<ul>
+<li>[ ] <strong>Step 3: 실패 확인</strong></li>
+</ul>
+<p>Run: <code>./gradlew :daemon:core:testDebugUnitTest --tests 'dev.mobileax.daemon.TileDiffTest'</code>
+Expected: 컴파일 실패 (<code>Unresolved reference: TileDiff</code>)</p>
+<ul>
+<li>
+<p>[ ] <strong>Step 4: <code>TileDiff.changed</code> 구현</strong> (<code>TileDiff.kt</code>, 위 Interfaces 시그니처)</p>
+</li>
+<li>
+<p>[ ] <strong>Step 5: 통과 확인</strong></p>
+</li>
+</ul>
+<p>Run: 위와 같은 명령. Expected: <code>BUILD SUCCESSFUL</code>, 6 tests passed.</p>
+<ul>
+<li>[ ] <strong>Step 6: 커밋</strong></li>
+</ul>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>git<span class="w"> </span>add<span class="w"> </span>daemon/core/build.gradle.kts<span class="w"> </span>daemon/core/src/main/kotlin/dev/mobileax/daemon/TileDiff.kt<span class="w"> </span>daemon/core/src/test/kotlin/dev/mobileax/daemon/TileDiffTest.kt
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>git<span class="w"> </span>commit<span class="w"> </span>-m<span class="w"> </span><span class="s2">"daemon: TileDiff, a direct per-tile frame compare"</span>
+</code></pre></div>
+<hr />
+<h3 id="task-2-tilestreamer">Task 2: <code>TileStreamer</code>에 연결<a class="headerlink" href="#task-2-tilestreamer" title="Permanent link">&para;</a></h3>
+<p><strong>Files:</strong>
+- Modify: <code>daemon/core/src/main/kotlin/dev/mobileax/daemon/TileStreamer.kt</code> (<code>buildPacket</code>, <code>initIfNeeded</code>, 필드, companion의 <code>arrayHash</code>)</p>
+<p><strong>Interfaces:</strong>
+- Consumes: <code>TileDiff.changed(...)</code> (Task 1), <code>Screenshot.Mirror.frameSeq: Long</code> (<code>@Volatile</code>, 프레임 교체마다 증가, <code>withFrame</code> 블록 안에서 읽으면 비트맵과 일치).
+- Produces: 없음 (<code>nextPacket(forceKeyframe: Boolean): ByteArray</code> 시그니처 그대로).</p>
+<ul>
+<li>[ ] <strong>Step 1: 필드 교체</strong></li>
+</ul>
+<p><code>prevHashes</code>, <code>tilePix</code>, <code>arrayHash</code> 삭제. 추가: <code>lastSeq: Long = -1</code>, <code>rowPix = -1</code>, <code>cur: IntArray</code>, <code>prev: IntArray</code> (<code>lateinit</code> 또는 빈 배열).</p>
+<ul>
+<li>[ ] <strong>Step 2: <code>initIfNeeded(w: Int, h: Int, stride: Int): Boolean</code></strong></li>
+</ul>
+<p><code>(w, h, stride)</code>가 이전과 다르면 타일 배열과 <code>cur</code>/<code>prev</code>(<code>IntArray(stride * h)</code>)를 다시 만들고 <code>true</code>(→ keyframe 강제)를 돌려준다. 로그 줄은 유지.</p>
+<ul>
+<li>
+<p>[ ] <strong>Step 3: <code>buildPacket</code> 흐름</strong></p>
+</li>
+<li>
+<p><code>bmp == null</code> → <code>EMPTY_DELTA</code> (기존 그대로).</p>
+</li>
+<li><code>val seq = mirror.frameSeq</code>. <code>resized = initIfNeeded(mirror.outW, mirror.outH, bmp.width)</code>; <code>force = forceKeyframe || resized</code>.</li>
+<li><code>!force &amp;&amp; seq == lastSeq</code> → <code>EMPTY_DELTA</code>.</li>
+<li><code>bmp.copyPixelsToBuffer(IntBuffer.wrap(cur))</code>.</li>
+<li><code>changed = TileDiff.changed(cur, prev, rowPix, dispW, dispH, tileEdge, force, changedIdx, changedW, changedH)</code>.</li>
+<li>keyframe 판정(<code>force || changed * 2 &gt;= totalTiles</code>)과 <code>writeKeyframe</code>/<code>writeDelta</code>는 기존 그대로.</li>
+<li>성공적으로 패킷을 만든 뒤 <code>cur</code>↔<code>prev</code> 교체, <code>lastSeq = seq</code>.</li>
+</ul>
+<p><code>changed == 0</code>이고 강제 아님이면 기존과 같이 빈 delta(타일 0개)가 나간다.</p>
+<ul>
+<li>[ ] <strong>Step 4: 빌드 확인</strong></li>
+</ul>
+<p>Run: <code>./gradlew :daemon:core:testDebugUnitTest :daemon:shell:assemble :daemon:instr:assembleDebug</code>
+Expected: <code>BUILD SUCCESSFUL</code>. (모듈 태스크 이름은 <code>./gradlew tasks</code>로 확인; 저장소의 <code>build.sh</code>가 쓰는 태스크가 기준.)</p>
+<ul>
+<li>[ ] <strong>Step 5: 커밋</strong></li>
+</ul>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>git<span class="w"> </span>add<span class="w"> </span>daemon/core/src/main/kotlin/dev/mobileax/daemon/TileStreamer.kt
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>git<span class="w"> </span>commit<span class="w"> </span>-m<span class="w"> </span><span class="s2">"daemon: tilejpeg skips repeated frames and compares tiles directly"</span>
+</code></pre></div>
+<hr />
+<h3 id="task-3">Task 3: 기기 검증<a class="headerlink" href="#task-3" title="Permanent link">&para;</a></h3>
+<p><strong>Files:</strong> 없음 (임시 측정 코드는 커밋하지 않는다)</p>
+<ul>
+<li>[ ] <strong>Step 1: 전후 측정</strong></li>
+</ul>
+<p><code>buildPacket</code>의 변경 감지 구간(Task 2 Step 3의 2~5)을 <code>System.nanoTime()</code>으로 감싸 <code>Logx.i</code>로 남기는 임시 패치를 만든다. <code>main</code>의 jar와 이 브랜치의 jar로 각각 <code>mobax see --codec tilejpeg</code>(원본 해상도)를 띄우고 정지 화면 10초, 스크롤 10초 동안 <code>mobax logcat</code>에서 수치를 모은다. 기존 코드 쪽도 같은 위치(해시 루프)에 같은 임시 로그를 넣는다.
+Expected: 정지 화면에서 이 브랜치는 프레임 번호 검사로 끝나 측정값이 수 µs; 스크롤은 기존보다 작다.</p>
+<ul>
+<li>[ ] <strong>Step 2: <code>frameSeq</code>가 정지 화면에서 멈추는지 확인</strong></li>
+</ul>
+<p>Step 1의 로그에 <code>seq</code>를 함께 찍어, 화면을 건드리지 않는 동안 증가하지 않는지 본다. 증가한다면(에뮬레이터가 계속 프레임을 낸다면) 비교 경로가 돌아도 결과는 맞으므로 정확성 문제는 아니고, 결과 보고에 적는다.</p>
+<ul>
+<li>[ ] <strong>Step 3: 뷰어 정확성</strong></li>
+</ul>
+<p><code>mobax see --codec tilejpeg</code>로 정지 화면, 목록 스크롤, 앱 전환, 회전(<code>adb shell settings put system user_rotation 1</code> 후 0)을 거치며 그림이 깨지거나 옛 타일이 남지 않는지 스크린샷(<code>mobax see out.jpg</code>)과 뷰어 창을 비교한다.</p>
+<ul>
+<li>[ ] <strong>Step 4: 회귀</strong></li>
+</ul>
+<p>Run: <code>python3 scripts/wire-smoke.py run</code> (사용법은 스크립트 헤더 참고) 후 <code>main</code> 빌드 결과와 <code>diff</code>.
+Expected: 차이 없음(타임스탬프 등 정규화된 필드 제외).</p>
+<ul>
+<li>[ ] <strong>Step 5: 임시 측정 패치 되돌리고 결과 보고</strong></li>
+</ul>
+<p><code>git status</code>가 깨끗한지 확인한다.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../../..", "features": ["navigation.top", "navigation.tabs", "navigation.sections", "navigation.indexes", "content.code.copy", "search.suggest", "search.highlight"], "search": "../../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
