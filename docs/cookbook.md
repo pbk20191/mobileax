@@ -376,8 +376,11 @@ and arguments are the MCP tools' (`ui`, `tap`, `fill`, `go`, `watch`, …):
 - `result.isError` says whether the call failed. The reply is a list of
   parts in `result.content`: `{"type":"text","text":…}`, and for
   `screenshot` `{"type":"image","mimeType":"image/jpeg","data":<base64>}`.
-  The helpers below return the text parts. A malformed call gets a
-  JSON-RPC `error` instead of a `result`.
+  The helpers below return the text parts. A request the server can't
+  read (bad JSON, unknown tool, a missing or unknown argument) gets a
+  JSON-RPC `error` instead of a `result`; everything else that fails,
+  a bad `batch` step included, is `isError` with an `ERR:CODE` text.
+- Call `use` first if the daemon may not be running on the device.
 - The process keeps the device connection and the last screen between
   calls, so replies are diffs and `@N` refs stay usable, as for an agent.
 - Pick the device with a `device` argument or `mobax mcp --device SERIAL`.

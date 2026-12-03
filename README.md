@@ -82,6 +82,12 @@ such as Claude Desktop, or point any MCP client at `mobax mcp` (stdio). Tools:
 `wait`, `watch`, `find`, `open`, `close`, `logcat`, `info`, `drop`, and `mobax`
 for any other verb.
 
+Scripts can drive the same server for loops and branches: start `mobax mcp`,
+write one JSON-RPC `tools/call` per line, read one reply per line, with no
+handshake first. `mobax mcp --help` prints how, with every tool's arguments;
+the [cookbook](docs/cookbook.md#scripts-that-see-what-the-agent-sees) has
+Node, Python and Bash clients.
+
 ## From the shell
 
 ```bash

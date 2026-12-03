@@ -141,7 +141,8 @@ No `initialize` is needed first:
 - `result.isError` is true when the call failed; its text starts ERR:CODE.
   `result.content` holds text parts, and image parts for `screenshot`
   ({"type":"image","mimeType":"image/jpeg","data":<base64>}).
-  A malformed call gets a JSON-RPC `error` instead of a `result`.
+  A request the server can't read (bad JSON, unknown tool or argument)
+  gets a JSON-RPC `error` instead; a bad `batch` step is `isError`.
 - Call `use` first if the daemon may not be running on the device.
 - Pick the device with `--device SERIAL` or a `device` argument.
 - Is it on screen right now? `wait` with `timeout_ms: 0`.
@@ -156,7 +157,10 @@ Python (UTF-8 whatever the locale; one call at a time):
       mcp.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                   "params": {"name": name, "arguments": args}}) + "\n")
       mcp.stdin.flush()
-      r = json.loads(mcp.stdout.readline())
+      line = mcp.stdout.readline()
+      if not line:
+          raise RuntimeError(f"mobax mcp exited ({mcp.wait()})")
+      r = json.loads(line)
       text = "\n".join(c["text"] for c in r.get("result", {}).get("content", []) if c["type"] == "text")
       if "error" in r or r["result"]["isError"]:
           raise RuntimeError(text or r["error"]["message"])

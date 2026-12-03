@@ -91,9 +91,29 @@ That deliberate small alphabet is the thing scripts actually branch on. The full
 
 That's the shape any subprocess driver should consume. A first-party Python SDK lives under [`bindings/python/`](https://github.com/pbk20191/mobileax/tree/main/bindings/python); other languages can drive the CLI in ~30 lines of subprocess code.
 
+## MCP, and scripts over it
+
+`mobax mcp` is an MCP server on stdio; each release also ships
+`mobileax-<platform>.mcpb`, a one-click bundle for hosts such as Claude
+Desktop. An agent gets the screen as rows numbered `@1`, `@2`, … and every
+action replies with what changed (`+` added, `~` changed, `-` removed rows),
+so it rarely needs to look again.
+
+When a step needs loops or branches, or mixes in HTTP calls and adb, a
+script can drive the same server: start `mobax mcp`, write one JSON request
+per line, read one reply per line. No handshake first:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tap","arguments":{"target":"Continue"}}}
+```
+
+`mobax mcp --help` prints the rules and every tool's arguments, offline
+and matching the binary; the [cookbook](cookbook.md#scripts-that-see-what-the-agent-sees)
+has Node, Python and Bash clients.
+
 ## Where to next
 
-- **[Cookbook](cookbook.md)** — login flow, retry-on-flake, two-factor SMS, multi-device fan-out
+- **[Cookbook](cookbook.md)** — login flow, retry-on-flake, two-factor SMS, multi-device fan-out, scripts over `mobax mcp`
 - **[Architecture](architecture.md)** — daemon, host mirror, wire protocol
 - **[Wire reference](wire.md)** — the raw protocol if you want to write your own client
 - **[Sharp edges](sharp-edges.md)** — what doesn't work and why
