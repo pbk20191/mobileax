@@ -1949,6 +1949,14 @@ mod tests {
         assert!(r.contains(r#""id":"a""#) && r.contains(PROTOCOL_VERSIONS[0]), "{r}");
     }
 
+    /// Scripts send `tools/call` straight away, with no `initialize` first
+    /// (cookbook: "Scripts that see what the agent sees").
+    #[test]
+    fn tools_call_needs_no_initialize() {
+        let r = handle(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mobax","arguments":{"args":["tui"]}}}"#, &Engine::new(&[])).unwrap();
+        assert!(r.contains(r#""result""#) && r.contains(r#""isError":true"#) && !r.contains(r#""error":"#), "{r}");
+    }
+
     /// scripts/agent-bench.py's yardstick: ASCII chars / 4 (rounded up) + one per other char.
     fn approx_tokens(s: &str) -> usize {
         let ascii = s.chars().filter(|c| c.is_ascii()).count();
