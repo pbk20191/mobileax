@@ -119,10 +119,10 @@ pub(crate) fn serve(global: &[String]) -> io::Result<()> {
 const COOKBOOK_SCRIPTS: &str = "https://pbk20191.github.io/mobileax/cookbook/#scripts-that-see-what-the-agent-sees";
 
 /// `Some(topic)` when `--help` / `-h` is among the args; the topic is the
-/// first argument after it that isn't an option.
+/// argument right after it, unless that is an option (`--help --device X`).
 fn help_topic(args: &[String]) -> Option<Option<&str>> {
     let at = args.iter().position(|a| a == "--help" || a == "-h")?;
-    Some(args[at + 1..].iter().map(String::as_str).find(|a| !a.starts_with('-')))
+    Some(args.get(at + 1).map(String::as_str).filter(|a| !a.starts_with('-')))
 }
 
 const HELP_HEAD: &str = r#"mobax mcp [--device SERIAL] — MCP server on stdin/stdout.
@@ -171,7 +171,8 @@ Node, Python and Bash clients with error handling:
 /// instructions say it once per session instead).
 const SHARED_ARGS: &[(&str, &str)] = &[
     ("device", "adb serial; default: the one `use` connected"),
-    ("timeout_ms", "how long to wait, default 10000; 0 looks once"),
+    // Not "0 looks once": `watch` takes 0 as the default.
+    ("timeout_ms", "how long to wait, default 10000"),
     ("observe", "false skips the settle and the reply"),
     ("display", "display id, 0 = main"),
 ];
@@ -2117,6 +2118,16 @@ mod tests {
         assert_eq!(help_topic(&a(&["--device", "X", "--help"])), Some(None));
         assert_eq!(help_topic(&a(&["-h", "fill"])), Some(Some("fill")));
         assert_eq!(help_topic(&a(&["--device", "X"])), None);
+        // An option's value after the flag is not a topic.
+        assert_eq!(help_topic(&a(&["--help", "--device", "X"])), Some(None));
+        assert_eq!(help_topic(&a(&["--help", "--port", "8000"])), Some(None));
+    }
+
+    #[test]
+    fn help_does_not_promise_a_zero_timeout_watch_ignores() {
+        // `watch` treats timeout_ms 0 as the 10 s default, so "0 looks once" would block a script.
+        let h = help(Some("watch")).unwrap();
+        assert!(!h.contains("0 looks once"), "{h}");
     }
 
     /// Scripts send `tools/call` straight away, with no `initialize` first
