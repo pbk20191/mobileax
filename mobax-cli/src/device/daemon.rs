@@ -24,6 +24,10 @@ pub(crate) use mobax_core::adb_server::{device_stream, DEFAULT_PORT};
 pub(crate) use mobax_core::device::{set_target, target_serial, with_target};
 
 const DEVICE_JAR: &str = "/data/local/tmp/mobax.jar";
+/// The [`install::fingerprint`] of the jar last pushed, written after the push:
+/// the jar's half of what [`DEVICE_FP`] is for the APK. Nothing else tells two
+/// jars apart — both builds answer `ping` the same way.
+const DEVICE_JAR_FP: &str = "/data/local/tmp/mobax.fp";
 const DEVICE_LOG: &str = "/data/local/tmp/mobax.log";
 /// The instance (port) the instrumentation daemon was started with: one per device.
 const DEVICE_PORT: &str = "/data/local/tmp/mobaxd.port";
@@ -342,10 +346,10 @@ fn start(opts: &ConnectOpts) -> io::Result<(String, u16)> {
         Some(false) => {}
         None => {
             // Fast path: the daemon already answers. The common case when
-            // scripts re-run `mobax use` defensively before each step. An
-            // instrumentation from another build (mobax was upgraded) is
-            // replaced below, as `use --instr` would.
-            if ping_daemon(&serial, port).is_ok() && !stale_instr(&serial) {
+            // scripts re-run `mobax use` defensively before each step. A
+            // daemon from another build (mobax was upgraded) is replaced
+            // below, either build of it, as `use --instr|--jar` would.
+            if ping_daemon(&serial, port).is_ok() && !stale_daemon(&serial) {
                 write_current(&serial);
                 let _ = state_cache::spawn_detached(&serial, port);
                 return Ok((serial, port));
@@ -364,9 +368,9 @@ fn start(opts: &ConnectOpts) -> io::Result<(String, u16)> {
         }
     }
 
-    // Fast path: `--jar` and the jar daemon already answers.
+    // Fast path: `--jar` and this build's jar daemon already answers.
     if opts.instr == Some(false) && ping_daemon(&serial, port).is_ok()
-        && !device_sh(&serial, "pidof mobaxd").trim().is_empty()
+        && current_jar(&serial)
     {
         write_current(&serial);
         let _ = state_cache::spawn_detached(&serial, port);
@@ -376,13 +380,16 @@ fn start(opts: &ConnectOpts) -> io::Result<(String, u16)> {
     // --- slow path: (re)start the daemon ---
 
     let jar = locate_jar()?;
+    let fp = local_fingerprint(&jar)?;
 
     // 1. Stop any prior daemon, of either build.
     stop_daemon(&serial)?;
 
-    // 2. Push jar.
+    // 2. Push the jar, and record which build it is: the next `use` reads
+    //    the stamp to tell this jar from one an older mobax left running.
     let jar_str = jar.to_string_lossy();
     adb_ok(Some(&serial), &["push", &jar_str, DEVICE_JAR], "push jar")?;
+    adb_ok(Some(&serial), &["shell", &format!("echo {fp} > {DEVICE_JAR_FP}")], "record jar")?;
 
     // 3. Start the daemon detached.
     let start = format!(
@@ -479,12 +486,56 @@ fn connect_instr(serial: String, port: u16) -> io::Result<(String, u16)> {
     )))
 }
 
-/// The instrumentation runs, and isn't the build of the APK found here.
-fn stale_instr(serial: &str) -> bool {
-    let running = device_sh(serial, &format!("pidof {PKG} >/dev/null && cat {DEVICE_FP} 2>/dev/null"));
-    let running = running.trim();
-    !running.is_empty()
-        && locate_apk().and_then(|apk| local_fingerprint(&apk)).is_ok_and(|fp| fp != running)
+/// A daemon runs, and isn't the build found here — either build of it. One
+/// shell round-trip covers both, and only the one that actually runs is
+/// hashed: the instrumentation reports the stamp its install wrote to
+/// [`DEVICE_FP`], the jar the one its push wrote to [`DEVICE_JAR_FP`].
+///
+/// The stamp is the only thing that tells two daemons apart. Both builds
+/// listen on the same abstract socket and answer `ping` with `pong`, and the
+/// protocol has no version verb, so without it an upgraded mobax adopts
+/// whatever the previous one left warm and its newer verbs fail into callers
+/// that swallow `ERR:`. A jar pushed before stamping reports an empty stamp,
+/// which no fingerprint matches — stale, which is what makes the upgrade
+/// replace it rather than drive it.
+fn stale_daemon(serial: &str) -> bool {
+    let probe = device_sh(serial, &format!(
+        "pidof {PKG} >/dev/null && echo apk:$(cat {DEVICE_FP} 2>/dev/null); \
+         pidof mobaxd >/dev/null && echo jar:$(cat {DEVICE_JAR_FP} 2>/dev/null)"
+    ));
+    matches!(parse_running(&probe), Some((kind, running)) if differs(kind, running))
+}
+
+/// A jar daemon runs and is the build of the jar found here: the `--jar`
+/// fast path, where an instrumentation answering `ping` is not what was
+/// asked for. See [`stale_daemon`] for why the stamp, not `pidof`, decides.
+fn current_jar(serial: &str) -> bool {
+    let probe = device_sh(serial, &format!(
+        "pidof mobaxd >/dev/null && echo jar:$(cat {DEVICE_JAR_FP} 2>/dev/null)"
+    ));
+    matches!(parse_running(&probe), Some((_, running)) if !differs("jar", running))
+}
+
+/// Which build the probe found running and the stamp it reports, or None
+/// when no daemon process runs (the shell can also answer with errors of
+/// its own, which name no build). Only one runs at a time: `stop_daemon`
+/// ends both, and the device allows one UiAutomation.
+fn parse_running(probe: &str) -> Option<(&str, &str)> {
+    probe.lines().find_map(|line| {
+        let (kind, stamp) = line.trim().split_once(':')?;
+        (kind == "apk" || kind == "jar").then_some((kind, stamp))
+    })
+}
+
+/// The build on the device reports a stamp, and this host's copy of that
+/// build hashes to something else. A build that can't be located here is
+/// never called stale: there'd be nothing to replace it with. The stamp
+/// describes the artifact on the device, so a copy pushed under a running
+/// daemon without restarting it still reads as current — telling that apart
+/// would need a version verb in the protocol.
+fn differs(kind: &str, running: &str) -> bool {
+    let local = if kind == "apk" { locate_apk() } else { locate_jar() };
+    local.and_then(|p| local_fingerprint(&p)).is_ok_and(|fp| fp != running)
 }
 
 fn refuse_other_port(serial: &str, port: u16, running: Option<u16>) -> io::Result<()> {
@@ -555,16 +606,19 @@ fn ensure_installed(serial: &str, apk: &Path, fp: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// [`install::fingerprint`] of the local APK, cached by size and mtime under
-/// ~/.mobileax so a `use` doesn't hash the file every time.
-fn local_fingerprint(apk: &Path) -> io::Result<String> {
-    let meta = std::fs::metadata(apk)?;
+/// [`install::fingerprint`] of a local daemon build, cached by size and mtime
+/// under ~/.mobileax so a `use` doesn't hash the file every time. One cache
+/// file per artifact, named after it: the jar and the APK are both hashed
+/// here, and a single entry would miss on every `use` that alternates builds.
+fn local_fingerprint(art: &Path) -> io::Result<String> {
+    let meta = std::fs::metadata(art)?;
     let mtime = meta.modified().ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let key = format!("{} {} {}", apk.display(), meta.len(), mtime);
-    let cache = home_dir().map(|h| h.join(".mobileax").join("apk.fp"));
+    let key = format!("{} {} {}", art.display(), meta.len(), mtime);
+    let name = art.file_name().unwrap_or(art.as_os_str()).to_string_lossy().into_owned();
+    let cache = home_dir().map(|h| h.join(".mobileax").join(format!("{name}.fp")));
     if let Some(c) = &cache {
         if let Ok(text) = std::fs::read_to_string(c) {
             if let Some((k, fp)) = text.trim_end().rsplit_once(' ') {
@@ -572,7 +626,7 @@ fn local_fingerprint(apk: &Path) -> io::Result<String> {
             }
         }
     }
-    let fp = install::fingerprint(&std::fs::read(apk)?);
+    let fp = install::fingerprint(&std::fs::read(art)?);
     if let Some(c) = &cache {
         if let Some(dir) = c.parent() { let _ = std::fs::create_dir_all(dir); }
         let _ = std::fs::write(c, format!("{key} {fp}\n"));
@@ -638,7 +692,7 @@ pub(crate) fn disconnect(opts: &DisconnectOpts) -> io::Result<()> {
     if !opts.keep_jar {
         let _ = device_sh(&serial, &format!(
             "[ -f {DEVICE_FP} ] && pm uninstall {PKG} >/dev/null; \
-             rm -f {DEVICE_JAR} {DEVICE_LOG} {DEVICE_APK} {DEVICE_FP} {DEVICE_PORT}"
+             rm -f {DEVICE_JAR} {DEVICE_JAR_FP} {DEVICE_LOG} {DEVICE_APK} {DEVICE_FP} {DEVICE_PORT}"
         ));
     } else {
         let _ = device_sh(&serial, &format!("rm -f {DEVICE_PORT}"));
@@ -839,6 +893,20 @@ mod tests {
         assert!(is_listed(listing, "R58M"));
         assert!(!is_listed(listing, "emulator-555"));
         assert!(!is_listed(listing, "List"));
+    }
+
+    #[test]
+    fn the_daemon_probe_names_the_build_that_runs_and_its_stamp() {
+        use super::parse_running;
+        assert_eq!(parse_running("apk:af63dc4c8601ec8c\n"), Some(("apk", "af63dc4c8601ec8c")));
+        assert_eq!(parse_running("jar:af63dc4c8601ec8c\n"), Some(("jar", "af63dc4c8601ec8c")));
+        // A jar pushed before stamping: it runs, it reports no stamp, and no
+        // fingerprint matches it — so an upgrade replaces it.
+        assert_eq!(parse_running("jar:\n"), Some(("jar", "")));
+        // Nothing runs, or the shell answered with something of its own.
+        assert_eq!(parse_running(""), None);
+        assert_eq!(parse_running("/system/bin/sh: cat: not found\n"), None);
+        assert_eq!(parse_running("/system/bin/sh: oops\njar:abc\n"), Some(("jar", "abc")));
     }
 
     #[test]
