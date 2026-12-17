@@ -162,7 +162,7 @@ impl Engine {
                     .find(|v| **v == asked)
                     .unwrap_or(&PROTOCOL_VERSIONS[0]);
                 json!({"protocolVersion": version, "capabilities": {"tools": {}},
-                       "serverInfo": {"name": "mobileax-ios", "version": env!("CARGO_PKG_VERSION")},
+                       "serverInfo": {"name": "mobileax-ios", "version": crate::VERSION},
                        "instructions": INSTRUCTIONS})
             }
             "ping" => json!({}),

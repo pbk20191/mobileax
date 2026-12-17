@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Stages one platform's MCP bundle tree for `mcpb pack`:
 //
-//   <out>/manifest.json   mcpb/manifest.json with version and platform set
+//   <out>/manifest.json   <manifest>/manifest.json with version and platform set
 //   <out>/server/mobax[.exe] the CLI, run as `mobax mcp`
 //   <out>/server/mobax.jar   the on-device daemon (mobax finds it next to itself)
 //   <out>/server/mobaxd.apk  its instrumentation build, preferred where it installs (--apk, optional)
@@ -9,6 +9,8 @@
 //
 // usage: node scripts/mcpb-stage.mjs --version v1.2.3 --platform darwin|win32|linux \
 //          --cli path/to/mobax[.exe] --jar build/mobax.jar [--apk build/mobaxd.apk] --out dist/mcpb
+//
+// The iOS bundle (`--manifest mcpb-ios`) carries `mobax-ios` alone: no --jar.
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync, chmodSync, existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +19,10 @@ const args = {};
 for (let i = 2; i < process.argv.length; i += 2) {
   args[process.argv[i].replace(/^--/, "")] = process.argv[i + 1];
 }
-for (const k of ["version", "platform", "cli", "jar", "out"]) {
+const manifestDir = args.manifest ?? "mcpb";
+const required = ["version", "platform", "cli", "out"];
+if (manifestDir === "mcpb") required.push("jar");
+for (const k of required) {
   if (!args[k]) {
     console.error(`missing --${k}`);
     process.exit(2);
@@ -29,7 +34,7 @@ if (!["darwin", "win32", "linux"].includes(args.platform)) {
 }
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const manifest = JSON.parse(readFileSync(join(root, "mcpb", "manifest.json"), "utf8"));
+const manifest = JSON.parse(readFileSync(join(root, manifestDir, "manifest.json"), "utf8"));
 // Tags are v-prefixed; the manifest wants plain semver.
 manifest.version = args.version.replace(/^v/, "");
 manifest.compatibility = { ...manifest.compatibility, platforms: [args.platform] };
@@ -41,7 +46,7 @@ writeFileSync(join(args.out, "manifest.json"), JSON.stringify(manifest, null, 2)
 const mobax = join(args.out, "server", basename(args.cli));
 copyFileSync(args.cli, mobax);
 if (args.platform !== "win32") chmodSync(mobax, 0o755);
-copyFileSync(args.jar, join(args.out, "server", "mobax.jar"));
+if (args.jar) copyFileSync(args.jar, join(args.out, "server", "mobax.jar"));
 if (args.apk) copyFileSync(args.apk, join(args.out, "server", "mobaxd.apk"));
 for (const f of ["LICENSE", "README.md"]) {
   if (existsSync(join(root, f))) copyFileSync(join(root, f), join(args.out, f));

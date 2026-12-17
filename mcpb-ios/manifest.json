@@ -1,0 +1,62 @@
+{
+  "manifest_version": "0.3",
+  "name": "mobileax-ios",
+  "display_name": "mobileAX for iOS (experimental)",
+  "version": "0.0.0",
+  "description": "Control an iPhone or iOS Simulator through WebDriverAgent: read the screen, tap, fill, type, swipe and wait.",
+  "long_description": "Runs `mobax-ios mcp` as a stdio MCP server, with the same screen model as mobileAX for Android: rows numbered @1, @2, … and replies that say what changed. It needs WebDriverAgent running: on a simulator `mobax-ios --sim wda --app WebDriverAgentRunner-Runner.app` (Appium's prebuilt simulator build, no signing); on an iPhone a WebDriverAgent you signed with your Apple team (scripts/ios-wda-sign.sh in the release archive), installed and started with `mobax-ios wda`. Experimental: macOS only for now.",
+  "author": {
+    "name": "Byeong Gwan",
+    "url": "https://github.com/pbk20191"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pbk20191/mobileax"
+  },
+  "homepage": "https://pbk20191.github.io/mobileax/ios/",
+  "license": "MIT",
+  "server": {
+    "type": "binary",
+    "entry_point": "server/mobax-ios",
+    "mcp_config": {
+      "command": "${__dirname}/server/mobax-ios",
+      "args": ["mcp"],
+      "env": {
+        "MOBAX_IOS_UDID": "${user_config.udid}",
+        "MOBAX_IOS_SIM": "${user_config.simulator}"
+      }
+    }
+  },
+  "user_config": {
+    "udid": {
+      "type": "string",
+      "title": "iPhone UDID",
+      "description": "Optional. The iPhone to drive, when more than one is attached.",
+      "required": false
+    },
+    "simulator": {
+      "type": "string",
+      "title": "Simulator",
+      "description": "Optional. A booted simulator's UDID or name, or 1 for the booted one. Left blank: the attached iPhone, else the booted simulator.",
+      "required": false
+    }
+  },
+  "tools": [
+    { "name": "ui", "description": "The screen as @N rows: what can be tapped or filled, with labels, ids and x,y." },
+    { "name": "tap", "description": "Tap a row (@N, label, #id) or x,y, and reply with what changed." },
+    { "name": "fill", "description": "Empty a field and type text into it." },
+    { "name": "type", "description": "Type text into the focused field, any language." },
+    { "name": "swipe", "description": "Swipe up, down, left or right; stops with the finger unless flung." },
+    { "name": "go", "description": "Back, home, enter, hide the keyboard, volume." },
+    { "name": "open", "description": "Launch an app by bundle id." },
+    { "name": "close", "description": "Terminate an app by bundle id." },
+    { "name": "wait", "description": "Wait until a row shows some text." },
+    { "name": "watch", "description": "Wait until the screen changes, and reply with what changed." },
+    { "name": "batch", "description": "Several steps in one call, then what changed overall." },
+    { "name": "screenshot", "description": "The screen as a PNG." },
+    { "name": "info", "description": "Device or simulator, iOS version, screen size." }
+  ],
+  "compatibility": {
+    "platforms": ["darwin"]
+  }
+}

@@ -19,6 +19,13 @@ mod xml;
 
 use std::{path::Path, process::ExitCode, sync::Arc, time::Instant};
 
+/// This build's version: what CI or a release stamps through MOBAX_VERSION,
+/// else Cargo's (as `mobax`).
+pub(crate) const VERSION: &str = match option_env!("MOBAX_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 use idevice::{
     installation_proxy::InstallationProxyClient, provider::IdeviceProvider,
     screenshotr::ScreenshotService, syslog_relay::SyslogRelayClient, wda::WdaClient,
@@ -29,6 +36,7 @@ const USAGE: &str = "\
 mobax-ios — iPhone over usbmuxd (experimental)
 
 Usage: mobax-ios [--udid UDID | --sim[=UDID|NAME]] <verb> [args]
+       mobax-ios --version
        (or MOBAX_IOS_UDID / MOBAX_IOS_SIM; with neither, the attached
        iPhone, else the booted simulator)
 
@@ -65,10 +73,15 @@ Coordinates are points, as WDA takes them.
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let udid = take_opt(&mut args, "--udid").or_else(|| std::env::var("MOBAX_IOS_UDID").ok());
+    let udid =
+        take_opt(&mut args, "--udid").or_else(|| udid_env(std::env::var("MOBAX_IOS_UDID").ok()));
     let sim = take_sim(&mut args);
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
         print!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    if args[0] == "-V" || args[0] == "--version" {
+        println!("mobax-ios {VERSION}");
         return ExitCode::SUCCESS;
     }
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -464,9 +477,19 @@ fn take_sim(args: &mut Vec<String>) -> Option<Option<String>> {
         let a = args.remove(i);
         return Some(a.strip_prefix("--sim=").map(str::to_string));
     }
-    std::env::var("MOBAX_IOS_SIM")
-        .ok()
-        .map(|v| (!v.is_empty() && v != "1").then_some(v))
+    sim_env(std::env::var("MOBAX_IOS_SIM").ok())
+}
+
+/// MOBAX_IOS_SIM: `1` for the booted simulator, else a udid or name; empty
+/// is unset (an MCP bundle passes an option left blank that way).
+fn sim_env(v: Option<String>) -> Option<Option<String>> {
+    let v = v.filter(|v| !v.is_empty())?;
+    Some((v != "1").then_some(v))
+}
+
+/// MOBAX_IOS_UDID, empty being unset.
+fn udid_env(v: Option<String>) -> Option<String> {
+    v.filter(|v| !v.is_empty())
 }
 
 /// Formats an idevice error under `what`, for `map_err`.
@@ -479,4 +502,23 @@ fn take_opt(args: &mut Vec<String>, name: &str) -> Option<String> {
     let i = args.iter().position(|a| a == name)?;
     args.remove(i);
     (i < args.len()).then(|| args.remove(i))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A bundle passes an option left blank as an empty variable: unset.
+    #[test]
+    fn an_empty_target_variable_is_unset() {
+        assert_eq!(sim_env(None), None);
+        assert_eq!(sim_env(Some(String::new())), None);
+        assert_eq!(sim_env(Some("1".into())), Some(None));
+        assert_eq!(
+            sim_env(Some("iPhone 18 Pro".into())),
+            Some(Some("iPhone 18 Pro".into()))
+        );
+        assert_eq!(udid_env(Some(String::new())), None);
+        assert_eq!(udid_env(Some("0000-1".into())).as_deref(), Some("0000-1"));
+    }
 }
