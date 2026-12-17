@@ -471,6 +471,27 @@ fn build(tree: &Value) -> (Vec<Row>, bool) {
     if let Some((_, top, _, _)) = keyboard(tree) {
         all.retain(|r| (r.y as f64) < top);
     }
+    // An alert is modal: the screen behind it is in the tree but takes no tap.
+    if let Some(alert) = path_to(tree, "Alert", &mut Vec::new()) {
+        all.retain(|r| r.path.starts_with(&alert));
+    }
+    // An unlabelled control holding a field (an alert's text field sits in a
+    // bare cell) is the field: `fill` it.
+    let holders: Vec<bool> = all
+        .iter()
+        .map(|a| {
+            a.verb == "tap"
+                && a.label.is_empty()
+                && all.iter().any(|b| {
+                    b.verb == "fill" && b.path.len() > a.path.len() && b.path.starts_with(&a.path)
+                })
+        })
+        .collect();
+    let all: Vec<Row> = all
+        .into_iter()
+        .zip(holders)
+        .filter_map(|(r, h)| (!h).then_some(r))
+        .collect();
     // Without WDA's `isVisible` (it costs most of a snapshot), hidden
     // elements show as stacks: reusable cells a table keeps off screen sit
     // at one stale frame. Three of a kind on one rect is such a stack.
@@ -592,6 +613,28 @@ pub fn keyboard(n: &Value) -> Option<(f64, f64, f64, f64)> {
         .find_map(keyboard)
 }
 
+/// Child indices from the root to the first `class` node, as `Row::path` has them.
+fn path_to(n: &Value, class: &str, path: &mut Vec<u16>) -> Option<Vec<u16>> {
+    let t = n.get("type").and_then(Value::as_str).unwrap_or("");
+    if t.strip_prefix("XCUIElementType").unwrap_or(t) == class {
+        return Some(path.clone());
+    }
+    for (i, k) in n
+        .get("children")
+        .and_then(Value::as_array)?
+        .iter()
+        .enumerate()
+    {
+        path.push(i as u16);
+        let found = path_to(k, class, path);
+        path.pop();
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
 /// The rect of the first `class` node under `n`: a switch's knob.
 fn knob(n: &Value, class: &str) -> Option<(f64, f64, f64, f64)> {
     for k in n
@@ -657,7 +700,8 @@ fn row(n: &Value, screen: Option<(f64, f64)>) -> Option<Row> {
         .strip_prefix("XCUIElementType")
         .unwrap_or(&class)
         .to_string();
-    if matches!(class.as_str(), "Application" | "Window") {
+    // Containers whose words are rows of their own (an alert's title).
+    if matches!(class.as_str(), "Application" | "Window" | "Alert") {
         return None;
     }
     let (x, y, w, h) = rect(n)?;
@@ -674,16 +718,20 @@ fn row(n: &Value, screen: Option<(f64, f64)>) -> Option<Row> {
         return None;
     }
     let switch = class == "Switch" || class == "Toggle";
-    let (mut label, value) = match (s("label"), s("value")) {
+    // An unlabelled image reports its SF Symbol's name ("chevron.forward")
+    // as its label. Only the label: a value is what the element holds, and
+    // a field holding "8080" or "10.0.0.2" is still a field.
+    let mut l = s("label");
+    if symbol_name(&l) {
+        l.clear();
+    }
+    let (label, value) = match (l, s("value")) {
         // A switch's value is its state, shown as a flag.
         (l, _) if switch => (l, String::new()),
         (l, v) if l.is_empty() => (v, String::new()),
         (l, v) if v == l => (l, String::new()),
         (l, v) => (l, v),
     };
-    if symbol_name(&label) {
-        label.clear();
-    }
     let name = s("name");
     let id = if name.is_empty() || label.contains(&name) {
         String::new()
@@ -990,6 +1038,82 @@ mod tests {
                 vec!["일반".to_string(), "정보".to_string(), "검색".to_string()],
                 false
             )
+        );
+    }
+
+    /// A UIAlertController with text fields, as iOS 27 lays it out: each
+    /// field in an unlabelled cell, its placeholder as its value, the screen
+    /// it was opened from still in the tree behind it.
+    fn alert_tree() -> Value {
+        let field = |ph: &str, y: f64| {
+            let mut f = el("TextField", "", "", 71.0, y + 7.0, 260.0, 36.0);
+            f["value"] = json!(ph);
+            let mut cell = el("Cell", "", "", 41.0, y, 320.0, 49.0);
+            cell["children"] = json!([f]);
+            cell
+        };
+        let mut alert = el("Alert", "Server", "Server", 41.0, 161.0, 320.0, 313.0);
+        alert["children"] = json!([
+            el("StaticText", "Server", "", 57.0, 184.0, 288.0, 20.0),
+            el("StaticText", "Address", "", 57.0, 212.0, 288.0, 18.0),
+            field("Port", 245.0),
+            field("IP", 293.0),
+            el("Button", "Cancel", "Cancel", 57.0, 409.0, 140.0, 49.0),
+            el("Button", "OK", "OK", 205.0, 409.0, 140.0, 49.0),
+        ]);
+        json!({"type": "Application", "rect": {"x": 0, "y": 0, "width": 402, "height": 874},
+               "children": [el("Button", "Server", "open.server", 100.0, 200.0, 200.0, 44.0), alert]})
+    }
+
+    /// While an alert is up nothing behind it takes a tap: only its rows.
+    #[test]
+    fn an_alert_hides_the_screen_behind_it() {
+        let lines: Vec<String> = rows(&alert_tree()).iter().map(Row::line).collect();
+        assert!(
+            !lines.iter().any(|l| l.contains("#open.server")),
+            "{lines:#?}"
+        );
+        assert!(lines.iter().any(|l| l.starts_with("tap  Button  \"OK\"")));
+    }
+
+    /// A field's text is what was typed: "8080" or "10.0.0.2" is not an
+    /// SF Symbol's name, and the field stays a row.
+    #[test]
+    fn a_field_holding_digits_is_still_a_row() {
+        let mut t = alert_tree();
+        let alert = &mut t["children"][1]["children"];
+        alert[2]["children"][0]["value"] = json!("8080");
+        alert[3]["children"][0]["value"] = json!("10.0.0.2");
+        let lines: Vec<String> = rows(&t).iter().map(Row::line).collect();
+        assert!(
+            lines.contains(&"fill  TextField  \"8080\"  201,270".to_string()),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.contains(&"fill  TextField  \"10.0.0.2\"  201,318".to_string()),
+            "{lines:#?}"
+        );
+        // An unlabelled image still reports its symbol's name, and goes.
+        let icon = el("Image", "chevron.forward", "", 300.0, 100.0, 20.0, 20.0);
+        let t = json!({"type": "Application", "rect": {"x": 0, "y": 0, "width": 402, "height": 874},
+                       "children": [icon]});
+        assert!(rows(&t).is_empty());
+    }
+
+    /// A field in an unlabelled cell is one row, the field.
+    #[test]
+    fn a_field_in_a_bare_cell_is_one_row() {
+        let lines: Vec<String> = rows(&alert_tree()).iter().map(Row::line).collect();
+        assert_eq!(
+            lines,
+            vec![
+                "-  StaticText  \"Server\"  201,194",
+                "-  StaticText  \"Address\"  201,221",
+                "fill  TextField  \"Port\"  201,270",
+                "fill  TextField  \"IP\"  201,318",
+                "tap  Button  \"Cancel\"  127,434",
+                "tap  Button  \"OK\"  275,434",
+            ]
         );
     }
 
