@@ -36,9 +36,9 @@ const INSTRUCTIONS: &str = "Drive an iPhone or iOS Simulator.\n\
 \n\
 `ui` lists the screen as rows numbered @1, @2, …: verb (tap / fill / - for text), \
 element type, label (· value), #accessibility-id, centre x,y in points and state. \
-Act on a row by its ref (tap target \"@3\"), its label or #id, or x,y.\n\
+Act on a row by its ref (tap target \"@3\", fill target \"@5\"), its label or #id, or x,y.\n\
 \n\
-`tap`, `type`, `swipe`, `go` and `open` wait for the screen to settle and reply with \
+`tap`, `fill`, `type`, `swipe`, `go` and `open` wait for the screen to settle and reply with \
 what changed: + added, ~ changed, - removed, ↕ moved rows; or the whole new \
 screen. You \
 rarely need `ui` after an action. A ref stays valid while its row is on screen.\n\
@@ -121,6 +121,8 @@ fn tools() -> Value {
         tool("ui", "The screen as @N rows. The main way to read it.", json!({}), &[]),
         tool("tap", "Tap a target (@N, label, #id) or x,y.",
              json!({"target": target, "x": int, "y": int}), &[]),
+        tool("fill", "Empty a field (@N, label, #id) and type text into it.",
+             json!({"target": target, "text": {"type": "string"}}), &["target", "text"]),
         tool("type", "Type text into the focused field, any language.",
              json!({"text": {"type": "string"}}), &["text"]),
         tool("swipe", "Move the finger this way (up scrolls content down), from x,y (default: centre). The content stops with the finger; `fling` lets it coast.",
@@ -137,7 +139,7 @@ fn tools() -> Value {
         tool("batch", "Several steps in one call, e.g. [{\"tool\":\"tap\",\"target\":\"@3\"},{\"tool\":\"type\",\"text\":\"hi\"}]. Stops at the first failure. One line per step, then what changed overall.",
              json!({"steps": {"type": "array", "maxItems": 20,
                               "items": {"type": "object", "properties": {"tool": {"type": "string",
-                                  "enum": ["tap", "type", "swipe", "go", "open", "close", "wait"]}},
+                                  "enum": ["tap", "fill", "type", "swipe", "go", "open", "close", "wait"]}},
                                         "required": ["tool"]}}}), &["steps"]),
         tool("screenshot", "The screen as a PNG. Prefer `ui`.", json!({}), &[]),
         tool("info", "Device or simulator, iOS version, screen size.", json!({}), &[]),
@@ -211,6 +213,10 @@ impl Engine {
                     Err(e) => Err(e),
                 },
                 Err(e) => Err(e),
+            },
+            "fill" => match (s("target").or_else(|| s("selector")), s("text")) {
+                (Some(t), Some(text)) => self.fill(&t, &text).await,
+                _ => Err("fill: `target` and `text` are required".into()),
             },
             "type" => match s("text") {
                 Some(t) => self.type_text(&t).await,
@@ -461,8 +467,19 @@ impl Engine {
         }
         match wda::pick(&fresh.rows, t) {
             Some(r) => Ok((r.x as f64, r.y as f64, format!("{t:?} ({},{})", r.x, r.y))),
-            None => Err(format!("nothing labelled {t:?} on screen")),
+            None => Err(wda::not_found(t)),
         }
+    }
+
+    /// Taps the field, empties it and types: what `type` does after a tap,
+    /// without the text already there.
+    async fn fill(&mut self, target: &str, text: &str) -> Result<String, String> {
+        let (x, y, what) = self.point(Some(target), None, None).await?;
+        self.tap(x, y).await?;
+        let (w, sid) = self.client().await?;
+        wda::clear_focused(&*self.provider, &sid).await?;
+        w.send_keys(text, Some(&sid)).await.map_err(werr)?;
+        self.settled(&format!("filled {what}")).await
     }
 
     async fn type_text(&mut self, t: &str) -> Result<String, String> {
@@ -669,7 +686,7 @@ impl Engine {
             let tool = step["tool"].as_str().unwrap_or("");
             if !matches!(
                 tool,
-                "tap" | "type" | "swipe" | "go" | "open" | "close" | "wait"
+                "tap" | "fill" | "type" | "swipe" | "go" | "open" | "close" | "wait"
             ) {
                 lines.push(format!("{}. {tool}: not allowed in a batch", n + 1));
                 return (true, lines.join("\n"));

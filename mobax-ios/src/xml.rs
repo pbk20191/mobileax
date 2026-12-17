@@ -109,6 +109,7 @@ fn node(tag: &str, a: Map<String, Value>) -> Value {
         "isEnabled": s("enabled"),
         "isFocused": s("focused"),
         "isVisible": s("visible"),
+        "placeholderValue": s("placeholderValue"),
         "rect": {"x": n("x"), "y": n("y"), "width": n("width"), "height": n("height")},
         "children": [],
     })

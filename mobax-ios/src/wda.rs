@@ -113,7 +113,7 @@ async fn source(provider: &dyn IdeviceProvider) -> Result<Value, String> {
     // XML, not JSON: an eighth of the bytes and half the time (see xml.rs).
     let body = get(
         provider,
-        "/source?format=xml&excluded_attributes=visible,accessible,traits,customActions,nativeFrame,placeholderValue",
+        "/source?format=xml&excluded_attributes=visible,accessible,traits,customActions,nativeFrame",
     )
     .await?;
     let v: Value = serde_json::from_slice(&body).map_err(|e| format!("WDA source: {e}"))?;
@@ -216,6 +216,31 @@ pub async fn hide_keyboard(provider: &dyn IdeviceProvider, session: &str) -> Res
     )
     .await
     .map(|_| ())
+}
+
+/// Empties the focused field: WDA's element clear on the active element.
+/// (Backspaces would start from wherever the tap left the cursor.)
+pub async fn clear_focused(provider: &dyn IdeviceProvider, session: &str) -> Result<(), String> {
+    let body = get(provider, &format!("/session/{session}/element/active")).await?;
+    let id = element_id(&body).ok_or("no field has the focus; tap one first")?;
+    request(
+        provider,
+        "POST",
+        &format!("/session/{session}/element/{id}/clear"),
+        Some("{}"),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// The element id in a W3C (or JSONWP) element reply.
+fn element_id(body: &[u8]) -> Option<String> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    let e = v.get("value")?;
+    e.get("element-6066-11e4-a52e-4f735466cecf")
+        .or_else(|| e.get("ELEMENT"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 /// `launch`, `terminate` or `activate` an app with WDA's own endpoints.
@@ -725,7 +750,18 @@ fn row(n: &Value, screen: Option<(f64, f64)>) -> Option<Row> {
     if symbol_name(&l) {
         l.clear();
     }
-    let (label, value) = match (l, s("value")) {
+    // A field without a label is named by its placeholder, as Android rows
+    // by their hint: filled or empty it stays the same row. An empty field
+    // reports the placeholder as its value too.
+    let placeholder = s("placeholderValue");
+    let mut v = s("value");
+    if l.is_empty() && !placeholder.is_empty() && FILLABLE.contains(&class.as_str()) {
+        l = placeholder;
+        if v == l {
+            v.clear();
+        }
+    }
+    let (label, value) = match (l, v) {
         // A switch's value is its state, shown as a flag.
         (l, _) if switch => (l, String::new()),
         (l, v) if l.is_empty() => (v, String::new()),
@@ -825,6 +861,23 @@ pub fn ui_rows(rows: &[Row]) -> Vec<mobax_core::ui_dump::UiRow> {
             },
         })
         .collect()
+}
+
+/// The error for a target no row has; a point given as one word ("207 543")
+/// says how to give it.
+pub fn not_found(want: &str) -> String {
+    let mut msg = format!("nothing labelled {want:?} on screen");
+    let nums: Vec<&str> = want
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if nums.len() == 2 && nums.iter().all(|n| n.parse::<f64>().is_ok()) {
+        msg.push_str(&format!(
+            "; to tap a point, give x and y as two arguments: tap {} {}",
+            nums[0], nums[1]
+        ));
+    }
+    msg
 }
 
 /// The row `want` names: an exact label or id match first, then a prefix,
@@ -1042,12 +1095,13 @@ mod tests {
     }
 
     /// A UIAlertController with text fields, as iOS 27 lays it out: each
-    /// field in an unlabelled cell, its placeholder as its value, the screen
+    /// field in an unlabelled cell, its placeholder also its value, the screen
     /// it was opened from still in the tree behind it.
     fn alert_tree() -> Value {
         let field = |ph: &str, y: f64| {
             let mut f = el("TextField", "", "", 71.0, y + 7.0, 260.0, 36.0);
             f["value"] = json!(ph);
+            f["placeholderValue"] = json!(ph);
             let mut cell = el("Cell", "", "", 41.0, y, 320.0, 49.0);
             cell["children"] = json!([f]);
             cell
@@ -1077,7 +1131,8 @@ mod tests {
     }
 
     /// A field's text is what was typed: "8080" or "10.0.0.2" is not an
-    /// SF Symbol's name, and the field stays a row.
+    /// SF Symbol's name. The field stays a row, named by its placeholder,
+    /// and filling it changes that row rather than making a new one.
     #[test]
     fn a_field_holding_digits_is_still_a_row() {
         let mut t = alert_tree();
@@ -1086,13 +1141,16 @@ mod tests {
         alert[3]["children"][0]["value"] = json!("10.0.0.2");
         let lines: Vec<String> = rows(&t).iter().map(Row::line).collect();
         assert!(
-            lines.contains(&"fill  TextField  \"8080\"  201,270".to_string()),
+            lines.contains(&"fill  TextField  \"Port\" · \"8080\"  201,270".to_string()),
             "{lines:#?}"
         );
         assert!(
-            lines.contains(&"fill  TextField  \"10.0.0.2\"  201,318".to_string()),
+            lines.contains(&"fill  TextField  \"IP\" · \"10.0.0.2\"  201,318".to_string()),
             "{lines:#?}"
         );
+        let empty = rows(&alert_tree());
+        let filled = rows(&t);
+        assert_eq!(empty[2].ident(), filled[2].ident());
         // An unlabelled image still reports its symbol's name, and goes.
         let icon = el("Image", "chevron.forward", "", 300.0, 100.0, 20.0, 20.0);
         let t = json!({"type": "Application", "rect": {"x": 0, "y": 0, "width": 402, "height": 874},
@@ -1115,6 +1173,24 @@ mod tests {
                 "tap  Button  \"OK\"  275,434",
             ]
         );
+    }
+
+    #[test]
+    fn a_missing_target_that_looks_like_a_point_says_how_to_tap_one() {
+        assert_eq!(not_found("확인"), "nothing labelled \"확인\" on screen");
+        for p in ["207 543", "207,543", "207.5 543"] {
+            assert!(not_found(p).contains("two arguments"), "{p}");
+        }
+    }
+
+    #[test]
+    fn reads_the_focused_elements_id() {
+        let w3c = br#"{"value":{"element-6066-11e4-a52e-4f735466cecf":"A1","ELEMENT":"A1"},"sessionId":"s"}"#;
+        assert_eq!(element_id(w3c).as_deref(), Some("A1"));
+        let legacy = br#"{"value":{"ELEMENT":"B2"}}"#;
+        assert_eq!(element_id(legacy).as_deref(), Some("B2"));
+        let none = br#"{"value":{"error":"no such element","message":"No element is focused"}}"#;
+        assert_eq!(element_id(none), None);
     }
 
     #[test]

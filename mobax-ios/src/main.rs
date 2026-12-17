@@ -48,6 +48,7 @@ WebDriverAgent (start it once; the other verbs talk to it while it runs)
   ui [--json]                the screen as a table: verb, type, label, #id, x,y
   tap X Y | tap TEXT|#id     tap a point, or the element so labelled
   type TEXT                  type into the focused field
+  fill TARGET TEXT           empty the field so labelled, then type TEXT
   swipe X1 Y1 X2 Y2 [MS] [--fling]  drag over MS ms (default 250); stops dead unless --fling
   go home|volumeup|volumedown
   launch BUNDLE_ID | kill BUNDLE_ID   (simulator: no WDA needed)
@@ -253,8 +254,7 @@ async fn run(
                 (Some(_), _) => {
                     let want = args.join(" ");
                     let (_, rows) = wda::screen(p).await?;
-                    let r = wda::pick(&rows, &want)
-                        .ok_or_else(|| format!("nothing labelled {want:?} on screen"))?;
+                    let r = wda::pick(&rows, &want).ok_or_else(|| wda::not_found(&want))?;
                     (r.x as f64, r.y as f64)
                 }
                 _ => return Err("tap X Y | tap TEXT".into()),
@@ -262,6 +262,19 @@ async fn run(
             let (_, s) = wda::session(p).await?;
             wda::tap(p, &s, x, y).await?;
             println!("tapped {x},{y}");
+        }
+        "fill" => {
+            let (Some(want), Some(_)) = (args.first(), args.get(1)) else {
+                return Err("fill TARGET TEXT (a label, #id; the field is emptied first)".into());
+            };
+            let (_, rows) = wda::screen(p).await?;
+            let r = wda::pick(&rows, want).ok_or_else(|| wda::not_found(want))?;
+            let (wda, s) = wda::session(p).await?;
+            wda::tap(p, &s, r.x as f64, r.y as f64).await?;
+            wda::clear_focused(p, &s).await?;
+            wda.send_keys(&args[1..].join(" "), Some(&s))
+                .await
+                .map_err(e("fill"))?;
         }
         "type" => {
             let text = args.join(" ");
