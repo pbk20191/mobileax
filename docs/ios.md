@@ -79,6 +79,9 @@ right row. The `.mcpb` bundle installs it in Claude Desktop with one click.
 - **The keyboard moves things.** An alert with fields slides up when the
   keyboard opens. Tap by label, `#id` or `@N` (looked up again before each
   tap) rather than by a remembered x,y.
+- **`go hide_keyboard`** fails where WDA does not know the keyboard's way
+  out (Settings' search on iOS 18). Tap the screen's own Cancel or Done
+  row, or `go enter`.
 - **System prompts** (local network, microphone) appear as an alert in
   `ui`. Opening Control Center makes the app inactive, which some apps
   react to.
