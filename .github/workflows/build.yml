@@ -2,7 +2,8 @@ name: build
 
 # Every binary and MCP bundle of a PR, downloadable from the run's artifacts:
 # per platform `mobax` with both daemon builds (mobaxd.apk, mobax.jar), as an
-# archive and as an .mcpb. No viewer / TUI. Releases stay in release.yml.
+# archive and as an .mcpb, and `mobax-ios` (macOS arm64) on its own. No
+# viewer / TUI. Releases stay in release.yml.
 on:
   pull_request:
   workflow_dispatch:
@@ -147,5 +148,74 @@ jobs:
           path: |
             mobileax-${{ matrix.name }}.${{ matrix.archive }}
             mobileax-${{ matrix.name }}.mcpb
+          if-no-files-found: error
+          retention-days: 14
+
+  # mobax-ios, macOS arm64: tests, clippy, and its own archive and bundle
+  # (release.yml ships them apart from mobileax-<platform>).
+  build-ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache cargo registry + build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ios-aarch64-apple-darwin
+
+      - name: Version
+        id: ver
+        shell: bash
+        run: |
+          v="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)-ci.${{ github.run_number }}"
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+          echo "MOBAX_VERSION=$v" >> "$GITHUB_ENV"
+
+      - name: Test and lint mobax-ios
+        run: |
+          cargo test --locked -p mobax-ios
+          cargo clippy --locked -p mobax-ios --all-targets -- -D warnings
+
+      - name: Build mobax-ios
+        run: cargo build --release --locked -p mobax-ios
+
+      - name: Stage and pack archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="dist/mobileax-ios"
+          mkdir -p "$stage/scripts"
+          cp target/release/mobax-ios "$stage/"
+          cp scripts/ios-wda-sign.sh scripts/ios-wda-sim.sh scripts/ios-wda-tag.sh "$stage/scripts/"
+          cp LICENSE "$stage/"
+          cp docs/ios.md "$stage/README.md"
+          echo "${{ steps.ver.outputs.tag }}" > "$stage/VERSION"
+          tar -C dist -czf mobileax-ios-macos-arm64.tar.gz mobileax-ios
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Pack MCP bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/mcpb-stage.mjs --manifest mcpb-ios \
+            --version "${{ steps.ver.outputs.tag }}" --platform darwin \
+            --cli target/release/mobax-ios --out dist/mcpb-ios
+          npx -y @anthropic-ai/mcpb@2.1.2 validate dist/mcpb-ios/manifest.json
+          npx -y @anthropic-ai/mcpb@2.1.2 pack dist/mcpb-ios mobileax-ios-macos-arm64.mcpb
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobileax-ios-macos-arm64
+          path: |
+            mobileax-ios-macos-arm64.tar.gz
+            mobileax-ios-macos-arm64.mcpb
           if-no-files-found: error
           retention-days: 14

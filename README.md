@@ -145,6 +145,14 @@ to the screen without a model (a test harness, a fast control loop). Nothing
 is sent while the screen is still; a scroll or an animation in flight is sent
 once it comes to rest (`--moves` sends it as it happens).
 
+## iPhone and iOS Simulator (experimental)
+
+`mobax-ios` gives an iPhone or iOS Simulator the same rows, refs and
+change replies through WebDriverAgent, as a CLI and as an MCP server
+(`mobax-ios mcp`). It ships on its own (`mobileax-ios-macos-arm64.tar.gz`
+and `.mcpb`), so the Android download stays small. Setup, including
+signing WebDriverAgent with a free Apple ID: [docs/ios.md](docs/ios.md).
+
 ## `mobax tui`
 
 <p align="center">

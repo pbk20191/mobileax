@@ -117,6 +117,7 @@ has Node, Python and Bash clients.
 - **[Architecture](architecture.md)** — daemon, host mirror, wire protocol
 - **[Wire reference](wire.md)** — the raw protocol if you want to write your own client
 - **[Sharp edges](sharp-edges.md)** — what doesn't work and why
+- **[iOS (experimental)](ios.md)** — `mobax-ios`: the same rows and replies on an iPhone or iOS Simulator
 - **[Benchmark](benchmark.md)** — full latency numbers vs uiautomator2 and Appium
 
 ## Status

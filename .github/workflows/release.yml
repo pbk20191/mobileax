@@ -197,9 +197,86 @@ jobs:
             mobileax-${{ matrix.name }}.mcpb.sha256
           if-no-files-found: error
 
+  # ─── mobax-ios: its own archive and bundle, macOS arm64 only ────────────
+  # Separate from mobileax-<platform>: idevice brings tokio and rustls
+  # (1.9 MB against mobax's 0.8 MB), which Android users need not download.
+  build-ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache cargo registry + build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ios-aarch64-apple-darwin
+
+      - name: Resolve version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            tag="${{ github.event.inputs.tag }}"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "MOBAX_VERSION=${tag#v}" >> "$GITHUB_ENV"
+
+      - name: Test mobax-ios
+        run: cargo test --locked -p mobax-ios
+
+      - name: Build mobax-ios
+        run: cargo build --release --locked -p mobax-ios --target aarch64-apple-darwin
+
+      - name: Stage and pack archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="dist/mobileax-ios"
+          mkdir -p "$stage/scripts"
+          cp target/aarch64-apple-darwin/release/mobax-ios "$stage/"
+          cp scripts/ios-wda-sign.sh scripts/ios-wda-sim.sh scripts/ios-wda-tag.sh "$stage/scripts/"
+          cp LICENSE "$stage/"
+          cp docs/ios.md "$stage/README.md"
+          echo "${{ steps.ver.outputs.tag }}" > "$stage/VERSION"
+          asset="mobileax-ios-macos-arm64.tar.gz"
+          tar -C dist -czf "$asset" mobileax-ios
+          shasum -a 256 "$asset" > "$asset.sha256"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Pack MCP bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/mcpb-stage.mjs --manifest mcpb-ios \
+            --version "${{ steps.ver.outputs.tag }}" --platform darwin \
+            --cli target/aarch64-apple-darwin/release/mobax-ios --out dist/mcpb-ios
+          npx -y @anthropic-ai/mcpb@2.1.2 validate dist/mcpb-ios/manifest.json
+          bundle="mobileax-ios-macos-arm64.mcpb"
+          npx -y @anthropic-ai/mcpb@2.1.2 pack dist/mcpb-ios "$bundle"
+          shasum -a 256 "$bundle" > "$bundle.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobileax-ios-macos-arm64
+          path: |
+            mobileax-ios-macos-arm64.tar.gz
+            mobileax-ios-macos-arm64.tar.gz.sha256
+            mobileax-ios-macos-arm64.mcpb
+            mobileax-ios-macos-arm64.mcpb.sha256
+          if-no-files-found: error
+
   # ─── Publish the GitHub release (tag pushes only) ──────────────────────
   release:
-    needs: build-cli
+    needs: [build-cli, build-ios]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
