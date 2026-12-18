@@ -22,8 +22,15 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use crate::{sim, wda};
 
 /// How long a screen may look as it did before an action before the reply
-/// says nothing changed.
+/// says nothing changed, and in how many reads at least: an iPhone over USB
+/// reads in 0.3–0.7 s, and two reads went by before its home screen showed.
 const NO_CHANGE: Duration = Duration::from_millis(1200);
+const NO_CHANGE_READS: u32 = 4;
+
+/// Whether a screen unchanged for `waited` over `reads` reads is unchanged.
+fn unchanged_enough(waited: Duration, reads: u32) -> bool {
+    waited >= NO_CHANGE && reads >= NO_CHANGE_READS
+}
 /// How long after it first changed a screen may keep changing before it is
 /// taken as it is.
 const STILL_MOVING: Duration = Duration::from_millis(2000);
@@ -390,8 +397,10 @@ impl Engine {
         let t0 = tokio::time::Instant::now();
         let mut first_change: Option<tokio::time::Instant> = None;
         let mut prev: Option<Snap> = None;
+        let mut reads = 0;
         loop {
             let snap = self.snap().await?;
+            reads += 1;
             let now = tokio::time::Instant::now();
             let changed = snap.key != self.key || Some(&snap.rows) != self.last_rows.as_ref();
             // An app's launch card ("card:<bundle>…") is mid-animation.
@@ -404,7 +413,7 @@ impl Engine {
                 if agreed || now - since >= STILL_MOVING {
                     return Ok(self.adopt(snap, note));
                 }
-            } else if !changed && now - t0 >= NO_CHANGE {
+            } else if !changed && unchanged_enough(now - t0, reads) {
                 return Ok(self.adopt(snap, note));
             }
             if now - t0 >= SETTLE_MAX {
@@ -506,7 +515,10 @@ impl Engine {
     async fn client(&self) -> Result<(WdaClient<'_>, String), String> {
         let cached = self.sid.lock().unwrap().clone();
         if let Some(sid) = cached {
-            return Ok((WdaClient::new(&*self.provider), sid));
+            // As wda::session sets it: a hung request (a press once took the
+            // 60 s default on an iPhone) fails in 30 s.
+            let w = WdaClient::new(&*self.provider).with_timeout(Duration::from_secs(30));
+            return Ok((w, sid));
         }
         let (w, sid) = wda::session(&*self.provider).await?;
         *self.sid.lock().unwrap() = Some(sid.clone());
@@ -563,18 +575,10 @@ impl Engine {
 
     async fn go(&mut self, key: &str) -> Result<String, String> {
         if key == "back" {
-            let rows = match &self.last_rows {
-                Some(r) => r.clone(),
-                None => wda::screen(&*self.provider).await?.1,
-            };
-            let back = rows
-                .iter()
-                .find(|r| r.id == "BackButton" || (r.class == "Button" && r.label == "Back"));
-            match back {
-                Some(r) => {
-                    let (x, y) = (r.x as f64, r.y as f64);
-                    self.tap(x, y).await?;
-                }
+            // A fresh read: the button is found by its place in the bar.
+            let (tree, _) = wda::screen(&*self.provider).await?;
+            match wda::back_button(&tree) {
+                Some((x, y)) => self.tap(x, y).await?,
                 None => {
                     // The edge swipe every UINavigationController takes.
                     let (w, h) = self.size().await;
@@ -773,4 +777,22 @@ fn text(is_error: bool, t: &str) -> Value {
 
 fn error(id: &Value, code: i32, msg: &str) -> String {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": msg}}).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An iPhone over USB reads a screen in 0.3–0.7 s, so 1.2 s can be two
+    /// reads, both before the home screen shows. "Nothing changed" takes
+    /// the time and enough reads.
+    #[test]
+    fn nothing_changed_takes_time_and_reads() {
+        let ms = Duration::from_millis;
+        assert!(!unchanged_enough(ms(500), 4));
+        assert!(!unchanged_enough(ms(1300), 2));
+        assert!(unchanged_enough(ms(1300), 4));
+        // A simulator reads in ~0.13 s: the time decides.
+        assert!(unchanged_enough(ms(1210), 9));
+    }
 }

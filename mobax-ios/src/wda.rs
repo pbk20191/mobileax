@@ -660,6 +660,23 @@ fn path_to(n: &Value, class: &str, path: &mut Vec<u16>) -> Option<Vec<u16>> {
     None
 }
 
+/// The navigation bar's back button, by place: its first button starting in
+/// the bar's left quarter. It is named for the screen it returns to, in the
+/// device's language, so neither its name nor its label says "Back".
+pub fn back_button(tree: &Value) -> Option<(f64, f64)> {
+    let path = path_to(tree, "NavigationBar", &mut Vec::new())?;
+    let bar = path
+        .iter()
+        .try_fold(tree, |n, &i| n.get("children")?.get(i as usize))?;
+    let (bx, _, bw, _) = rect(bar)?;
+    bar.get("children")?.as_array()?.iter().find_map(|k| {
+        let t = k.get("type").and_then(Value::as_str).unwrap_or("");
+        let (x, y, w, h) = rect(k)?;
+        (t.strip_prefix("XCUIElementType").unwrap_or(t) == "Button" && x < bx + bw / 4.0)
+            .then(|| (x + w / 2.0, y + h / 2.0))
+    })
+}
+
 /// The rect of the first `class` node under `n`: a switch's knob.
 fn knob(n: &Value, class: &str) -> Option<(f64, f64, f64, f64)> {
     for k in n
@@ -1181,6 +1198,28 @@ mod tests {
         for p in ["207 543", "207,543", "207.5 543"] {
             assert!(not_found(p).contains("two arguments"), "{p}");
         }
+    }
+
+    /// The back button is named for the screen it goes back to, in the
+    /// device's language ("설정"), and sits at the bar's left end.
+    #[test]
+    fn the_back_button_is_the_bars_leftmost_button() {
+        let mut bar = el("NavigationBar", "", "검색", 0.0, 48.0, 414.0, 44.0);
+        bar["children"] = json!([
+            el("Button", "설정", "설정", 0.0, 48.0, 64.0, 44.0),
+            el("StaticText", "검색", "", 180.0, 58.0, 54.0, 24.0),
+        ]);
+        let mut wrap = el("Other", "", "", 0.0, 0.0, 414.0, 896.0);
+        wrap["children"] = json!([bar]);
+        let t = json!({"type": "Application", "rect": {"x": 0, "y": 0, "width": 414, "height": 896},
+                       "children": [wrap]});
+        assert_eq!(back_button(&t), Some((32.0, 70.0)));
+        // A bar with only a right-hand button (Edit, Done) has no way back.
+        let mut bar = el("NavigationBar", "", "설정", 0.0, 48.0, 414.0, 44.0);
+        bar["children"] = json!([el("Button", "편집", "편집", 340.0, 48.0, 64.0, 44.0)]);
+        let t = json!({"type": "Application", "rect": {"x": 0, "y": 0, "width": 414, "height": 896},
+                       "children": [bar]});
+        assert_eq!(back_button(&t), None);
     }
 
     #[test]
