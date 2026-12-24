@@ -240,6 +240,28 @@ mobax wait com.example.app --timeout 15s
 mobax wait com.example.app/.MainActivity --timeout 15s
 ```
 
+## A phone without a cable
+
+Android 11 or later, with the phone and the computer on the same Wi-Fi. On
+the phone, turn on Developer options > Wireless debugging, then:
+
+```bash
+mobax pair                      # shows a QR code
+```
+
+Scan it from Wireless debugging > "Pair device with QR code". Without a
+terminal (an agent, CI), use "Pair device with pairing code" and pass the six
+digits while they show:
+
+```bash
+mobax pair 123456                        # finds the phone on the network
+mobax pair 123456 192.168.0.7:41235      # where discovery is blocked
+```
+
+Pairing is once per computer. From then on adb connects whenever wireless
+debugging is on; `mobax use` as usual. A phone on USB and Wi-Fi at once counts
+as one device, by USB. Pull the cable and calls go on over Wi-Fi.
+
 ## Running against many devices
 
 `mobax fan` runs the same verb against each serial in parallel and exits

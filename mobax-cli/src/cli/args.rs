@@ -38,6 +38,8 @@ pub(crate) enum Cmd {
     Adb(adb::Cmd),
     Connect(daemon::ConnectOpts),
     Disconnect(daemon::DisconnectOpts),
+    /// `mobax pair [CODE [IP:PORT]]`: a phone over Wi-Fi.
+    Pair { code: Option<String>, addr: Option<String> },
     See(SeeOpts),
     Wait { spec: String, flags: flags::ActionFlags },
     Cp { src: String, dst: String },
@@ -654,6 +656,10 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Opts, String> {
                 connect.port = Some(port);
             }
             Cmd::Connect(connect)
+        }
+        Some((&"pair", rest)) => {
+            let (code, addr) = crate::device::pair::parse(rest)?;
+            Cmd::Pair { code, addr }
         }
         Some((&"drop", rest)) => {
             let mut drop = parse_drop(rest)?;

@@ -4,7 +4,7 @@
 // serial: one chosen for this thread (`with_target`), else for this process
 // (`set_target`, i.e. `--device`), else $MOBILEAX_SERIAL / $ANDROID_SERIAL,
 // else the device `mobax use` picked last (~/.mobileax/current) if it is
-// still attached, else the only one attached.
+// still attached (over USB or Wi-Fi), else the only one attached.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -46,12 +46,12 @@ pub fn target_serial() -> Result<String, Error> {
             return Ok(s.to_string_lossy().into_owned());
         }
     }
-    let attached = adb_server::attached_serials()?;
-    if let Some(cur) = read_current().filter(|c| attached.contains(c)) {
+    let attached = adb_server::phones(adb_server::attached_serials()?);
+    if let Some(cur) = read_current().and_then(|c| adb_server::reachable_as(&c, &attached)) {
         return Ok(cur);
     }
     match attached.len() {
-        0 => Err(Error::NoDevice("no device attached — check `adb devices`".into())),
+        0 => Err(Error::NoDevice(format!("no device attached — check `adb devices`{}", adb_server::nearby_hint()))),
         1 => Ok(attached[0].clone()),
         n => Err(Error::WhichDevice(format!(
             "{n} devices attached ({}); pass --device SERIAL or `mobax use SERIAL` one",
@@ -101,9 +101,10 @@ pub fn write_current(serial: &str) {
     }
 }
 
-/// Forgets `serial` as the current device, if it is.
+/// Forgets `serial` as the current device, if it is (by either transport).
 pub fn clear_current(serial: &str) {
-    if read_current().as_deref() == Some(serial) {
+    use adb_server::hardware_serial;
+    if read_current().is_some_and(|c| hardware_serial(&c) == hardware_serial(serial)) {
         if let Some(p) = current_path() {
             let _ = std::fs::remove_file(p);
         }
