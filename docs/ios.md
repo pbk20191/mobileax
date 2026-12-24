@@ -92,11 +92,10 @@ right row. The `.mcpb` bundle installs it in Claude Desktop with one click.
   if USB drops, the runner ends ("test runner disconnected") and has to be
   started again.
 - **WDA has no password.** `mobax-ios wda` opens it to the cable only,
-  `wda --wifi` to the Mac's tunnel only.
-  On a simulator it listens on localhost only. Up to 0.7.0 anyone on the
-  same network could reach it (ports 8100 and 9100) while it ran; a WDA
-  started on a simulator by 0.7.0 stays that way until it is started again.
-  Checked with WDA 17.3.2.
+  `wda --wifi` to the Mac's tunnel only, and on a simulator it listens on
+  localhost only (checked with WDA 17.3.2). WDA started another way (Xcode,
+  `simctl launch`, a `mobax-ios` built before 0.8.0) is open to everyone on
+  the same network, ports 8100 and 9100.
 - **The signature ends**: after 7 days with a free Apple ID, after a year with
   a paid team. `mobax-ios wda` says until when, and warns from 14 days before.
   Then sign and install again over USB. It reads the provisioning profile on
