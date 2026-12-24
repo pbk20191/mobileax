@@ -1,6 +1,6 @@
 # iPhone over Wi-Fi: `mobax-ios wda --wifi`
 
-Status: draft, waiting for approval.
+Status: approved 2026-12-24.
 
 ## Why
 
@@ -70,24 +70,25 @@ waits up to 8 s, then kills it. The temp directory is removed.
 Without `--wifi` and without a cable, `wda` names `--wifi` in its error when
 an iPhone is on Wi-Fi.
 
-**Choosing a transport.** The other WDA verbs and `mcp` try USB, then the
-tunnel when no iPhone is on USB or nothing answers WDA's port there. So a
-cable plugged in while WDA runs over Wi-Fi changes nothing. An explicit
-`--sim` never looks for an iPhone. With no iPhone on USB or Wi-Fi, the
-booted simulator is used, as now.
+**Choosing a transport.** `wda --wifi` notes the tunnel address in
+`~/.mobileax/ios-wifi-UDID` and removes the note when it ends. The other WDA
+verbs and `mcp` try USB, then the noted address if WDA answers there, so a
+cable plugged in while WDA runs over Wi-Fi changes nothing. With neither, the
+booted simulator is used, as now: a paired iPhone that is merely on Wi-Fi
+does not take a simulator's place, and no command waits for devicectl.
+(Changed from the approved draft, which asked devicectl each time.)
 
 **The tunnel address** comes from `devicectl`'s JSON only, never from a host
-name, and is accepted only as a unique local IPv6 address (`fc00::/7`). MCP
-keeps it and looks again when a connection fails, not on every call.
+name, and is accepted only as a unique local IPv6 address (`fc00::/7`), from
+the note too. WDA is bound to it, so it is right for as long as WDA runs.
 
 **Actions are not resent** after a request went out: a tap may have landed.
 
 ## USB: the same exposure
 
-`wda` over USB gives no address either, so ports 8100 and 9100 are probably
-open to the Wi-Fi the iPhone is on. To check with a cable: whether that is
-so, and whether `USE_IP=127.0.0.1` closes it while usbmuxd still reaches it.
-If both hold, it becomes the default for `wda` over USB.
+Confirmed with a cable: `wda` over USB left 8100 and 9100 open on the
+iPhone's Wi-Fi address. With `USE_IP=127.0.0.1` both are closed and usbmuxd
+still reaches WDA, so that is what `wda` now passes.
 
 ## Code
 
