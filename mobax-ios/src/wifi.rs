@@ -118,7 +118,11 @@ impl TempDir {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
-        let dir = std::env::temp_dir().join(format!("mobax-ios-{}-{nanos}", std::process::id()));
+        // The clock ticks in µs on a Mac: two calls can read the same time.
+        static NTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let nth = NTH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = format!("mobax-ios-{}-{nanos}-{nth}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
         // Fails if it exists: nobody else's directory is taken over.
         #[allow(unused_mut)]
         let mut b = std::fs::DirBuilder::new();
