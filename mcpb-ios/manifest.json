@@ -4,7 +4,7 @@
   "display_name": "mobileAX for iOS (experimental)",
   "version": "0.0.0",
   "description": "Control an iPhone or iOS Simulator through WebDriverAgent: read the screen, tap, fill, type, swipe and wait.",
-  "long_description": "Runs `mobax-ios mcp` as a stdio MCP server, with the same screen model as mobileAX for Android: rows numbered @1, @2, … and replies that say what changed. It needs WebDriverAgent running: on a simulator `mobax-ios --sim wda --app WebDriverAgentRunner-Runner.app` (Appium's prebuilt simulator build, no signing); on an iPhone a WebDriverAgent you signed with your Apple team (scripts/ios-wda-sign.sh in the release archive), installed and started with `mobax-ios wda`. Experimental: macOS only for now.",
+  "long_description": "Runs `mobax-ios mcp` as a stdio MCP server, with the same screen model as mobileAX for Android: rows numbered @1, @2, … and replies that say what changed. It needs WebDriverAgent running: on a simulator `mobax-ios --sim wda --app WebDriverAgentRunner-Runner.app` (Appium's prebuilt simulator build, no signing); on an iPhone a WebDriverAgent you signed with your Apple team (scripts/ios-wda-sign.sh in the release archive), installed and started with `mobax-ios wda`, or with no cable `mobax-ios wda --wifi`. Experimental: macOS only for now.",
   "author": {
     "name": "Byeong Gwan",
     "url": "https://github.com/pbk20191"
@@ -31,13 +31,13 @@
     "udid": {
       "type": "string",
       "title": "iPhone UDID",
-      "description": "Optional. The iPhone to drive, when more than one is attached.",
+      "description": "Optional. The iPhone to drive, when more than one is attached. Set it if WDA may start after this app.",
       "required": false
     },
     "simulator": {
       "type": "string",
       "title": "Simulator",
-      "description": "Optional. A booted simulator's UDID or name, or 1 for the booted one. Left blank: the attached iPhone, else the booted simulator.",
+      "description": "Optional. A booted simulator's UDID or name, or 1 for the booted one. Left blank: the attached iPhone, else the one `wda --wifi` runs on, else the booted simulator.",
       "required": false
     }
   },

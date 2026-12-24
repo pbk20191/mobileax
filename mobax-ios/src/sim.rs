@@ -115,12 +115,28 @@ pub async fn start_wda(udid: &str, app: Option<&str>) -> Result<String, String> 
              scripts/ios-wda-sim.sh and pass `wda --app PATH.app`"
         ));
     }
-    simctl(&["launch", "--terminate-running-process", udid, WDA_BUNDLE])?;
+    launch_wda(udid)?;
     let s = wda
         .wait_until_ready(Duration::from_secs(60))
         .await
         .map_err(|e| format!("WDA did not come up on localhost:8100: {e}"))?;
     Ok(format!("WDA {} up", version(&s)))
+}
+
+/// A simulator is on the Mac's own network and WDA has no password: it
+/// listens on localhost only. simctl hands SIMCTL_CHILD_* to the app.
+fn launch_wda(udid: &str) -> Result<(), String> {
+    let out = Command::new("xcrun")
+        .args(["simctl", "launch", "--terminate-running-process", udid])
+        .arg(WDA_BUNDLE)
+        .env("SIMCTL_CHILD_USE_IP", "127.0.0.1")
+        .output()
+        .map_err(|e| format!("xcrun simctl: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    Err(format!("simctl launch: {}", err.trim()))
 }
 
 fn version(status: &serde_json::Value) -> &str {

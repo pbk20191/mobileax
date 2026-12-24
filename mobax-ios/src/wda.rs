@@ -38,20 +38,35 @@ pub async fn runner_id(
         .get_apps(Some("User"), None)
         .await
         .map_err(|e| format!("installation_proxy: {e}"))?;
-    let mut found: Vec<&String> = apps
-        .keys()
+    let ids: Vec<&str> = apps.keys().map(String::as_str).collect();
+    only_runner(&ids)
+}
+
+/// The one WDA runner among installed bundle ids.
+pub fn only_runner(ids: &[&str]) -> Result<String, String> {
+    let found: Vec<&&str> = ids
+        .iter()
         .filter(|id| id.ends_with(RUNNER_SUFFIX))
         .collect();
-    match found.len() {
-        0 => Err(format!(
+    match found[..] {
+        [] => Err(format!(
             "no *{RUNNER_SUFFIX} installed; sign one with scripts/ios-wda-sign.sh and `mobax-ios install` it"
         )),
-        1 => Ok(found.remove(0).clone()),
+        [id] => Ok(id.to_string()),
         _ => Err(format!("several WDA runners installed ({found:?}); pass --runner ID")),
     }
 }
 
-/// Starts the runner and returns once WDA answers `/status`.
+/// The runner's environment that opens WDA's ports (8100, and 9100 for video)
+/// on `ip` alone. WDA asks for no password and by default listens on every
+/// address, the iPhone's Wi-Fi one too; usbmuxd arrives over loopback.
+pub fn bind_to(ip: &str) -> plist::Dictionary {
+    let mut env = plist::Dictionary::new();
+    env.insert("USE_IP".into(), ip.into());
+    env
+}
+
+/// Starts the runner over USB and returns once WDA answers `/status`.
 pub async fn start(
     provider: Arc<dyn IdeviceProvider>,
     runner: &str,
@@ -59,9 +74,10 @@ pub async fn start(
     let mut inst = InstallationProxyClient::connect(&*provider)
         .await
         .map_err(|e| format!("installation_proxy: {e}"))?;
-    let cfg = TestConfig::from_installation_proxy(&mut inst, runner, None)
+    let mut cfg = TestConfig::from_installation_proxy(&mut inst, runner, None)
         .await
         .map_err(|e| format!("{runner}: {e}"))?;
+    cfg.runner_env = Some(bind_to("127.0.0.1"));
     XCUITestService::new(provider)
         .run_until_wda_ready(cfg, READY_TIMEOUT)
         .await
@@ -73,7 +89,7 @@ pub async fn session(provider: &dyn IdeviceProvider) -> Result<(WdaClient<'_>, S
     let mut wda = WdaClient::new(provider).with_timeout(Duration::from_secs(30));
     let status = wda.status().await.map_err(|e| {
         format!(
-            "WDA is not answering on port {DEFAULT_WDA_PORT} ({e}); start it with `mobax-ios wda`"
+            "WDA is not answering on port {DEFAULT_WDA_PORT} ({e}); start it with `mobax-ios wda` (no cable: `wda --wifi`)"
         )
     })?;
     let existing = status
