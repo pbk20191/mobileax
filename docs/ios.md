@@ -3,8 +3,8 @@
 `mobax-ios` drives an iPhone or an iOS Simulator with the same screen model
 as mobileAX on Android: the screen as rows numbered `@1`, `@2`, …, and
 actions that reply with what changed. It talks to
-[WebDriverAgent](https://github.com/appium/appium-ios) (WDA) over usbmuxd,
-so it needs no iproxy, no Appium server and no admin rights.
+[WebDriverAgent](https://github.com/appium/appium-ios) (WDA) over the cable
+(usbmuxd) or, on a Mac with Xcode, [over Wi-Fi](#without-the-cable), so it needs no iproxy, no Appium server and no admin rights.
 
 It ships apart from `mobax`, because its iPhone stack (tokio, rustls) more
 than doubles the download: **`mobileax-ios-macos-arm64.tar.gz`** and
@@ -46,6 +46,24 @@ WDA has to be signed with your Apple team. A free Apple ID works:
     mobax-ios wda          # stays in the foreground; Ctrl-C stops it
     ```
 
+## Without the cable
+
+Do the steps above once with the cable: trust, sign, install. Then, on a Mac
+with Xcode and with the iPhone unlocked on the same network:
+
+```bash
+mobax-ios list                 # the iPhone shows as Wifi
+mobax-ios wda --wifi           # about 7 s; stays in the foreground
+mobax-ios ui                   # the other commands and `mcp` find it
+```
+
+For Claude Desktop, start WDA before the app, or set the iPhone's UDID in the
+extension's settings: then the order does not matter.
+
+WDA is opened on the Mac's own tunnel to the iPhone only, so nobody else on
+the Wi-Fi reaches it. `apps`, `install`, `info`, `logs`, `ddi` and `ax` still
+need the cable.
+
 ## Use
 
 ```bash
@@ -58,7 +76,8 @@ mobax-ios ui --json                # WDA's tree as read, to see why a row is mis
 ```
 
 The device is picked as: `--udid` / `MOBAX_IOS_UDID`, `--sim[=UDID|NAME]` /
-`MOBAX_IOS_SIM`, else the attached iPhone, else the booted simulator.
+`MOBAX_IOS_SIM`, else the attached iPhone, else the one `wda --wifi` runs
+on, else the booted simulator.
 Coordinates are points, as WDA takes them.
 
 For an agent, `mobax-ios mcp` is an MCP server on stdio with the tools
@@ -71,6 +90,19 @@ right row. The `.mcpb` bundle installs it in Claude Desktop with one click.
 
 - **WDA must be running.** On an iPhone it lives as long as `mobax-ios wda`;
   if USB drops, the runner ends ("test runner disconnected") and has to be
+  started again.
+- **WDA has no password.** `mobax-ios wda` opens it to the cable only,
+  `wda --wifi` to the Mac's tunnel only, and on a simulator it listens on
+  localhost only (checked with WDA 17.3.2). WDA started another way (Xcode,
+  `simctl launch`, a `mobax-ios` built before 0.8.0) is open to everyone on
+  the same network, ports 8100 and 9100.
+- **The signature ends**: after 7 days with a free Apple ID, after a year with
+  a paid team. `mobax-ios wda` says until when, and warns from 14 days before.
+  Then sign and install again over USB. It reads the provisioning profile on
+  the iPhone; the certificate can end sooner. Over Wi-Fi it knows only the
+  profiles Xcode made.
+- **Not tried over Wi-Fi yet**: locking the iPhone while WDA runs, and Wi-Fi
+  dropping for a moment. If WDA ends, `wda --wifi` says why and has to be
   started again.
 - **A locked screen** makes `launch` fail with HTTP 400
   (FBSOpenApplicationServiceErrorDomain). Turn off auto-lock while testing.

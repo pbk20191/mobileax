@@ -215,8 +215,13 @@ curl -fsSL https://raw.githubusercontent.com/pbk20191/mobileax/main/install.sh |
 Needs `adb`: `mobax` finds it through Google's Android CLI (`android info`),
 then `$ANDROID_HOME`, `$PATH` and Android Studio's default SDK;
 `MOBILEAX_ADB` overrides. macOS and Linux (Windows: the release zip). Pin a
-version with `MOBILEAX_VERSION=v0.7.0`. Emulator setup (Android CLI, host
+version with `MOBILEAX_VERSION=v0.8.0`. Emulator setup (Android CLI, host
 GPU): [docs/emulator.md](docs/emulator.md).
+
+No cable: on an Android 11+ phone, turn on Developer options > Wireless
+debugging, run `mobax pair` and scan the QR code. Once per computer; after
+that the phone connects by itself on the same Wi-Fi
+([more](docs/cookbook.md#a-phone-without-a-cable)).
 
 Python bindings: `pip install ./bindings/python` (not on PyPI yet).
 

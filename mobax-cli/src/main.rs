@@ -129,6 +129,7 @@ fn run(opts: &Opts) -> io::Result<()> {
             crate::errln!("daemon up on {serial}");
             Ok(())
         }
+        Cmd::Pair { code, addr } => device::pair::run(code.as_deref(), addr.as_deref()),
         Cmd::Disconnect(o) => daemon::disconnect(o),
         Cmd::Devices => print_devices(),
         Cmd::StateDaemon => state_cache::run_daemon(&daemon::target_serial()?, opts.port),
@@ -497,7 +498,7 @@ impl Connect for Conn {
 fn print_devices() -> io::Result<()> {
     let mut rows = daemon::devices()?;
     if rows.is_empty() {
-        crate::outln!("no devices attached");
+        crate::outln!("no devices attached{}", mobax_core::adb_server::nearby_hint());
         return Ok(());
     }
     // If exactly one device is attached and no daemon is running for it
@@ -514,13 +515,15 @@ fn print_devices() -> io::Result<()> {
             rows = daemon::devices()?;
         }
     }
+    // A phone on Wi-Fi has a long serial.
+    let w = rows.iter().map(|r| r.serial.len()).max().unwrap_or(0).max(24);
     crate::outln!(
-        "{:<24} {:<10} {:<7} {:<8} {:<8} {:<16} model",
+        "{:<w$} {:<10} {:<7} {:<8} {:<8} {:<16} model",
         "serial", "state", "jar", "running", "daemon", "sdk"
     );
     for r in rows {
         crate::outln!(
-            "{:<24} {:<10} {:<7} {:<8} {:<8} {:<16} {}",
+            "{:<w$} {:<10} {:<7} {:<8} {:<8} {:<16} {}",
             r.serial,
             r.state,
             if r.jar_present { "yes" } else { "no" },

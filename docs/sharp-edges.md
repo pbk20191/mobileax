@@ -91,3 +91,11 @@
   `logcat_uid` (logcat piped through grep) on Android 10 and older. Quote the query as one argument when it has spaces inside a
   value: `'message:"timed out"'`. `is:crash` is `AndroidRuntime` errors and
   native crash lines; `age:` is the same as `--since`.
+- Wireless debugging (`mobax pair`) is the phone's switch: it can be off
+  again after a reboot or on another network, and only the phone can turn it
+  on. A device joined by `adb connect IP:PORT` is not matched to the same
+  phone on USB: the address doesn't say which phone it is, so both are listed
+  and `--device` picks. Networks that block mDNS (guest Wi-Fi, some offices)
+  need the IP:PORT form of `mobax pair`, then `adb connect`. A computer on
+  a cable and Wi-Fi in the same network may see the phone but send to it over
+  the cable, where some routers don't pass it on ("Host is down").

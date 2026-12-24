@@ -12,9 +12,11 @@ mod ax;
 mod ddi;
 mod device;
 mod dtx;
+mod expiry;
 mod mcp;
 mod sim;
 mod wda;
+mod wifi;
 mod xml;
 
 use std::{path::Path, process::ExitCode, sync::Arc, time::Instant};
@@ -33,12 +35,12 @@ use idevice::{
 };
 
 const USAGE: &str = "\
-mobax-ios — iPhone over usbmuxd (experimental)
+mobax-ios — iPhone over USB or Wi-Fi (experimental)
 
 Usage: mobax-ios [--udid UDID | --sim[=UDID|NAME]] <verb> [args]
        mobax-ios --version
        (or MOBAX_IOS_UDID / MOBAX_IOS_SIM; with neither, the attached
-       iPhone, else the booted simulator)
+       iPhone or the one `wda --wifi` runs on, else the booted simulator)
 
 Device
   list                       attached iPhones and booted simulators
@@ -52,6 +54,7 @@ Device
 
 WebDriverAgent (start it once; the other verbs talk to it while it runs)
   wda [--runner BUNDLE_ID]   iPhone: start the runner and keep it running (Ctrl-C stops)
+  wda --wifi                 the same with no cable (needs Xcode; pair and install over USB once)
   wda [--app PATH.app]       simulator: (install and) start WDA; it stays up
   ui [--json]                the screen as a table: verb, type, label, #id, x,y
   tap X Y | tap TEXT|#id     tap a point, or the element so labelled
@@ -104,24 +107,46 @@ async fn run(
 ) -> Result<(), String> {
     let verb = args.remove(0);
     if verb == "list" {
-        match device::list().await {
-            Ok(devs) => devs
-                .iter()
-                .for_each(|d| println!("{}\tiphone\t{:?}", d.udid, d.connection_type)),
-            Err(e) => eprintln!("{e}"),
+        let usb = device::list().await.unwrap_or_else(|e| {
+            eprintln!("{e}");
+            Vec::new()
+        });
+        for d in &usb {
+            println!("{}\tiphone\t{:?}", d.udid, d.connection_type);
+        }
+        for p in wifi::phones().await.unwrap_or_default() {
+            if p.wireless && usb.iter().all(|d| d.udid != p.udid) {
+                println!("{}\tiphone\tWifi", p.udid);
+            }
         }
         for (u, name, runtime) in sim::booted().unwrap_or_default() {
             println!("{u}\tsimulator\t{name} ({runtime})");
         }
         return Ok(());
     }
-    // An explicit choice, else the attached iPhone, else the booted simulator.
+    if verb == "wda" && args.iter().any(|a| a == "--wifi") {
+        if sim.is_some() {
+            return Err("--wifi is for an iPhone, not a simulator".into());
+        }
+        return wda_over_wifi(udid, take_opt(&mut args, "--runner").as_deref()).await;
+    }
+    // An explicit choice, else the attached iPhone or the one WDA runs on
+    // over Wi-Fi, else the booted simulator.
+    // Verbs that need the cable look there alone.
+    let cable = NEEDS_USB.contains(&verb.as_str());
+    let mut phone: Option<Arc<dyn IdeviceProvider>> = None;
     let sim = match (sim, udid) {
         (Some(want), _) => Some(sim::pick(want.as_deref())?),
         (None, Some(_)) => None,
-        (None, None) => match device::provider(None).await {
-            Ok(_) => None,
-            Err(e) => Some(sim::pick(None).map_err(|se| format!("{e}; {se}"))?),
+        (None, None) => match iphone(None, cable).await {
+            Ok(p) => {
+                phone = Some(p);
+                None
+            }
+            Err(e) => match sim::pick(None) {
+                Ok(u) => Some(u),
+                Err(se) => return Err(format!("{e}{}; {se}", wifi::hint(cable).await)),
+            },
         },
     };
     if let Some(u) = &sim {
@@ -129,9 +154,15 @@ async fn run(
             return Ok(done);
         }
     }
-    let provider: Arc<dyn IdeviceProvider> = match &sim {
-        Some(u) => Arc::new(sim::SimProvider { udid: u.clone() }),
-        None => Arc::new(device::provider(udid).await?),
+    let provider: Arc<dyn IdeviceProvider> = match (&sim, phone, udid) {
+        (Some(u), ..) => Arc::new(sim::SimProvider { udid: u.clone() }),
+        (None, Some(p), _) => p,
+        // A server may start before WDA, or before the phone is there.
+        (None, None, Some(u)) if verb == "mcp" => Arc::new(wifi::Either::later(u)),
+        (None, None, _) => match iphone(udid, cable).await {
+            Ok(p) => p,
+            Err(e) => return Err(format!("{e}{}", wifi::hint(cable).await)),
+        },
     };
     let p = &*provider;
     match verb.as_str() {
@@ -230,9 +261,21 @@ async fn run(
             }
         }
         "wda" => {
+            let over_wifi = match device::provider(udid).await {
+                Ok(d) => wifi::running(Some(&d.udid)).await?.is_some(),
+                Err(_) => false,
+            };
+            if over_wifi {
+                return Err(wifi::ALREADY_UP.into());
+            }
             let runner = wda::runner_id(p, take_opt(&mut args, "--runner").as_deref()).await?;
             let t0 = Instant::now();
-            let handle = wda::start(provider.clone(), &runner).await?;
+            let started = wda::start(provider.clone(), &runner).await;
+            let signed = expiry::say(&expiry::over_usb(p).await, &runner);
+            let handle = started.map_err(|e| match &signed {
+                Some(s) => format!("{e}; {s}"),
+                None => e,
+            })?;
             let build = handle
                 .status()
                 .pointer("/value/build/version")
@@ -243,6 +286,7 @@ async fn run(
                 handle.ports().http,
                 t0.elapsed().as_secs_f64()
             );
+            signed.iter().for_each(|s| eprintln!("{s}"));
             tokio::select! {
                 r = handle.wait() => r.map_err(e("runner"))?,
                 _ = tokio::signal::ctrl_c() => {}
@@ -367,6 +411,86 @@ async fn run(
         other => return Err(format!("unknown verb {other:?}\n\n{USAGE}")),
     }
     Ok(())
+}
+
+/// The iPhone for a verb: on USB, or (unless it needs the cable) where WDA
+/// runs over Wi-Fi.
+async fn iphone(udid: Option<&str>, cable: bool) -> Result<Arc<dyn IdeviceProvider>, String> {
+    Ok(if cable {
+        Arc::new(device::provider(udid).await?)
+    } else {
+        Arc::new(wifi::Either::find(udid).await?)
+    })
+}
+
+/// The iPhone verbs that do not go through WDA, or start it over lockdown.
+const NEEDS_USB: &[&str] = &["wda", "info", "apps", "install", "ddi", "logs", "ax"];
+
+/// `wda --wifi`: starts WDA and stays until it ends or we are told to stop.
+async fn wda_over_wifi(udid: Option<&str>, runner: Option<&str>) -> Result<(), String> {
+    let t0 = Instant::now();
+    let stop = stop_signal();
+    tokio::pin!(stop);
+    let mut up = tokio::select! {
+        r = wifi::Wda::start(udid, runner) => r?,
+        _ = &mut stop => return Ok(()),
+    };
+    eprintln!(
+        "WDA {} up over Wi-Fi in {:.1}s ({}); Ctrl-C stops it",
+        up.status
+            .pointer("/value/build/version")
+            .and_then(|v| v.as_str())
+            .unwrap_or("?"),
+        t0.elapsed().as_secs_f64(),
+        up.runner
+    );
+    tokio::select! {
+        s = up.signed() => s.iter().for_each(|s| eprintln!("{s}")),
+        _ = &mut stop => {
+            up.stop().await;
+            return Ok(());
+        }
+    }
+    let ended = tokio::select! {
+        why = up.ended() => Some(why),
+        _ = &mut stop => None,
+    };
+    match ended {
+        Some(why) => Err(format!("WDA ended: {why}")),
+        None => {
+            up.stop().await;
+            Ok(())
+        }
+    }
+}
+
+/// Ctrl-C, or being asked to end (`kill`, the terminal closing): xcodebuild
+/// would outlive us.
+///
+/// Listens from the call on, not from the first poll.
+fn stop_signal() -> impl std::future::Future<Output = ()> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut on = [
+            SignalKind::interrupt(),
+            SignalKind::terminate(),
+            SignalKind::hangup(),
+        ]
+        .map(|k| signal(k).expect("signal handler"));
+        async move {
+            let [int, term, hup] = &mut on;
+            tokio::select! {
+                _ = int.recv() => {}
+                _ = term.recv() => {}
+                _ = hup.recv() => {}
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    async {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
 
 /// The verbs a simulator does through simctl; None for those it shares with
