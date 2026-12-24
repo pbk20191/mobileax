@@ -30,6 +30,10 @@ use crate::{device, wda};
 
 const LABEL: &str = "mobax-ios-wifi";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+/// Enough for a round trip to a phone that is there (median 35 ms).
+const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
+/// How much of xcodebuild's output is searched for a reason.
+const LOG_TAIL: u64 = 64 * 1024;
 const READY_TIMEOUT: Duration = Duration::from_secs(90);
 const STOP_TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -116,7 +120,12 @@ impl TempDir {
             .map_or(0, |d| d.as_nanos());
         let dir = std::env::temp_dir().join(format!("mobax-ios-{}-{nanos}", std::process::id()));
         // Fails if it exists: nobody else's directory is taken over.
-        std::fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        #[allow(unused_mut)]
+        let mut b = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        b.create(&dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
         Ok(Self(dir))
     }
 }
@@ -128,19 +137,21 @@ impl Drop for TempDir {
 }
 
 /// Runs `xcrun devicectl ARGS` and returns its JSON.
-fn devicectl(args: &[&str]) -> Result<Value, String> {
+async fn devicectl(args: &[&str]) -> Result<Value, String> {
     if !cfg!(target_os = "macos") {
         return Err("an iPhone over Wi-Fi needs a Mac with Xcode".into());
     }
     let dir = TempDir::new()?;
     let json = dir.0.join("out.json");
-    let out = std::process::Command::new("xcrun")
+    let out = tokio::process::Command::new("xcrun")
         .arg("devicectl")
         .args(args)
         .args(["--timeout", "20", "--quiet", "--json-output"])
         .arg(&json)
         .stdin(Stdio::null())
+        .kill_on_drop(true)
         .output()
+        .await
         .map_err(|e| format!("xcrun devicectl: {e} (it comes with Xcode)"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
@@ -155,30 +166,46 @@ fn devicectl(args: &[&str]) -> Result<Value, String> {
     serde_json::from_slice(&bytes).map_err(|e| format!("devicectl: {e}"))
 }
 
-pub fn phones() -> Result<Vec<Phone>, String> {
-    Ok(parse_phones(&devicectl(&["list", "devices"])?))
+pub async fn phones() -> Result<Vec<Phone>, String> {
+    Ok(parse_phones(&devicectl(&["list", "devices"]).await?))
 }
 
-/// What to add to "no iPhone attached" when one is on Wi-Fi.
-pub fn hint() -> &'static str {
-    match phones() {
-        Ok(all) if all.iter().any(|p| p.wireless) => {
-            "; one is on Wi-Fi: `mobax-ios wda --wifi` drives it, this needs the cable"
-        }
+/// What to add to "no iPhone attached" when one is on Wi-Fi. `cable`: the
+/// verb works over USB alone.
+pub async fn hint(cable: bool) -> &'static str {
+    match phones().await {
+        Ok(all) if all.iter().any(|p| p.wireless) => hint_text(cable),
         _ => "",
     }
 }
 
-/// The installed WDA runner's bundle id. Asking also brings the tunnel up.
-fn runner_id(udid: &str) -> Result<String, String> {
-    let v = devicectl(&["device", "info", "apps", "--device", udid])?;
-    let ids: Vec<&str> = v["result"]["apps"]
+fn hint_text(cable: bool) -> &'static str {
+    if cable {
+        "; one is on Wi-Fi, but this needs the cable (`wda --wifi`, `ui`, `tap` … do not)"
+    } else {
+        "; one is on Wi-Fi: start WDA on it with `mobax-ios wda --wifi`"
+    }
+}
+
+/// The bundle ids installed on the phone. Asking also brings the tunnel up.
+async fn installed(udid: &str) -> Result<Vec<String>, String> {
+    let v = devicectl(&["device", "info", "apps", "--device", udid]).await?;
+    Ok(v["result"]["apps"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|a| a["bundleIdentifier"].as_str())
-        .collect();
-    wda::only_runner(&ids)
+        .map(str::to_string)
+        .collect())
+}
+
+/// `want` if it is installed, or the only WDA runner.
+fn pick_runner(ids: &[String], want: Option<&str>) -> Result<String, String> {
+    match want {
+        Some(w) if ids.iter().any(|id| id == w) => Ok(w.to_string()),
+        Some(w) => Err(format!("{w} is not installed on the iPhone")),
+        None => wda::only_runner(&ids.iter().map(String::as_str).collect::<Vec<_>>()),
+    }
 }
 
 /// What xcodebuild runs: the runner on the phone, bound to `addr`.
@@ -224,30 +251,33 @@ fn why(log: &str) -> String {
         .to_string()
 }
 
+pub const ALREADY_UP: &str =
+    "WDA is already up on the iPhone; stop it first (Ctrl-C where it runs)";
+
 /// WDA running over Wi-Fi, as long as this lives.
 pub struct Wda {
     child: tokio::process::Child,
     dir: TempDir,
-    note: Option<PathBuf>,
+    note: Option<(PathBuf, String)>,
     pub runner: String,
     pub status: Value,
 }
 
 impl Wda {
     pub async fn start(udid: Option<&str>, runner: Option<&str>) -> Result<Self, String> {
-        let phone = choose(phones()?, udid)?;
-        let runner = match runner {
-            Some(r) => r.to_string(),
-            None => runner_id(&phone.udid)?,
-        };
-        let addr = choose(phones()?, Some(&phone.udid))?.addr.ok_or(
+        let phone = choose(phones().await?, udid)?;
+        // Also with `runner` given: this is what brings the tunnel up.
+        let runner = pick_runner(&installed(&phone.udid).await?, runner)?;
+        let addr = choose(phones().await?, Some(&phone.udid))?.addr.ok_or(
             "the iPhone does not answer over Wi-Fi (is it unlocked, and on this Mac's network?)",
         )?;
         let tunnel = Tunnel { addr };
-        if tunnel.connect(DEFAULT_WDA_PORT).await.is_ok() {
-            return Err(
-                "WDA is already up on the iPhone; stop it first (Ctrl-C where it runs)".into(),
-            );
+        let on_usb = match device::provider(Some(&phone.udid)).await {
+            Ok(usb) => usb.connect(DEFAULT_WDA_PORT).await.is_ok(),
+            Err(_) => false,
+        };
+        if on_usb || tunnel.answers().await {
+            return Err(ALREADY_UP.into());
         }
         let dir = TempDir::new()?;
         let run = dir.0.join("wda.xctestrun");
@@ -293,8 +323,14 @@ impl Wda {
     }
 
     fn why(&self) -> String {
-        let log = std::fs::read(self.dir.0.join("log")).unwrap_or_default();
-        why(&String::from_utf8_lossy(&log))
+        use std::io::{Read, Seek, SeekFrom};
+        let mut tail = Vec::new();
+        if let Ok(mut f) = std::fs::File::open(self.dir.0.join("log")) {
+            let len = f.metadata().map_or(0, |m| m.len());
+            let _ = f.seek(SeekFrom::Start(len.saturating_sub(LOG_TAIL)));
+            let _ = f.read_to_end(&mut tail);
+        }
+        why(&String::from_utf8_lossy(&tail))
     }
 
     /// Returns when WDA ends by itself, with the reason.
@@ -321,8 +357,11 @@ impl Wda {
 
 impl Drop for Wda {
     fn drop(&mut self) {
-        if let Some(n) = &self.note {
-            let _ = std::fs::remove_file(n);
+        // Unless another `wda --wifi` has written its own since.
+        if let Some((path, ours)) = &self.note {
+            if std::fs::read_to_string(path).is_ok_and(|now| now == *ours) {
+                let _ = std::fs::remove_file(path);
+            }
         }
     }
 }
@@ -333,41 +372,73 @@ fn notes_dir() -> Option<PathBuf> {
     mobax_core::device::home_dir().map(|h| h.join(".mobileax"))
 }
 
-/// Writes down where WDA for `udid` is.
-fn note(udid: &str, addr: Ipv6Addr) -> Result<PathBuf, String> {
+/// Writes down where WDA for `udid` is, and our pid.
+fn note(udid: &str, addr: Ipv6Addr) -> Result<(PathBuf, String), String> {
     let dir = notes_dir().ok_or("no home directory")?;
     let path = dir.join(format!("{NOTE}{udid}"));
+    let text = format!("{addr}\n{}\n", std::process::id());
     std::fs::create_dir_all(&dir)
-        .and_then(|()| std::fs::write(&path, addr.to_string()))
+        .and_then(|()| std::fs::write(&path, &text))
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(path)
+    Ok((path, text))
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Noted {
+    udid: String,
+    addr: Ipv6Addr,
+    pid: u32,
+    path: PathBuf,
 }
 
 /// The phones noted in `dir`: `udid`'s, or all.
-fn noted(dir: &Path, udid: Option<&str>) -> Vec<(String, Ipv6Addr)> {
+fn noted(dir: &Path, udid: Option<&str>) -> Vec<Noted> {
     let mut all: Vec<_> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|f| {
-            let u = f.file_name().to_str()?.strip_prefix(NOTE)?.to_string();
-            let addr = tunnel_addr(std::fs::read_to_string(f.path()).ok()?.trim())?;
-            Some((u, addr))
+            let path = f.path();
+            let text = std::fs::read_to_string(&path).ok()?;
+            let mut lines = text.lines();
+            Some(Noted {
+                udid: f.file_name().to_str()?.strip_prefix(NOTE)?.to_string(),
+                addr: tunnel_addr(lines.next()?.trim())?,
+                pid: lines.next()?.trim().parse().ok()?,
+                path,
+            })
         })
-        .filter(|(u, _)| udid.is_none_or(|want| want == u))
+        .filter(|n| udid.is_none_or(|want| want == n.udid))
         .collect();
-    all.sort();
+    all.sort_by(|a, b| a.udid.cmp(&b.udid));
     all
 }
 
+fn alive(pid: u32) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
 /// Where WDA answers over Wi-Fi: for `udid`, or the only phone. A note left
-/// behind by a killed process does not answer and is passed over.
-pub async fn running(udid: Option<&str>) -> Result<Option<Tunnel>, String> {
+/// behind by a killed process is removed, so it costs one probe, once.
+pub async fn running(udid: Option<&str>) -> Result<Option<(String, Tunnel)>, String> {
+    match notes_dir() {
+        Some(dir) => running_in(&dir, udid).await,
+        None => Ok(None),
+    }
+}
+
+async fn running_in(dir: &Path, udid: Option<&str>) -> Result<Option<(String, Tunnel)>, String> {
     let mut up = Vec::new();
-    for (_, addr) in notes_dir().map(|d| noted(&d, udid)).unwrap_or_default() {
-        let t = Tunnel { addr };
-        if t.connect(DEFAULT_WDA_PORT).await.is_ok() {
-            up.push(t);
+    for n in noted(dir, udid) {
+        let t = Tunnel { addr: n.addr };
+        if t.answers().await {
+            up.push((n.udid, t));
+        } else if !alive(n.pid) {
+            let _ = std::fs::remove_file(&n.path);
         }
     }
     match up.len() {
@@ -380,6 +451,14 @@ pub async fn running(udid: Option<&str>) -> Result<Option<Tunnel>, String> {
 #[derive(Debug, Clone)]
 pub struct Tunnel {
     addr: Ipv6Addr,
+}
+
+impl Tunnel {
+    /// Whether something listens on WDA's port, which is bound for WDA alone.
+    async fn answers(&self) -> bool {
+        let probe = self.connect(DEFAULT_WDA_PORT);
+        matches!(tokio::time::timeout(PROBE_TIMEOUT, probe).await, Ok(Ok(_)))
+    }
 }
 
 type Connecting = Pin<Box<dyn Future<Output = Result<Idevice, IdeviceError>> + Send>>;
@@ -421,26 +500,38 @@ impl Route {
     }
 }
 
-/// WDA on an iPhone by whichever way answers: the last one that did, else
-/// USB, else Wi-Fi. Only opening the connection is tried again, never a
-/// request: a tap that went out may have landed.
+/// WDA on one iPhone by whichever way answers: the last one that did, else
+/// USB, else Wi-Fi. The phone is settled at the start: when it goes away, no
+/// other takes its place. Only opening the connection is tried again, never
+/// a request: a tap that went out may have landed.
 #[derive(Debug)]
 pub struct Either {
-    udid: Option<String>,
+    udid: String,
     route: Arc<Mutex<Option<Route>>>,
 }
 
 impl Either {
     /// The iPhone on USB, or one with WDA up over Wi-Fi.
     pub async fn find(udid: Option<&str>) -> Result<Self, String> {
-        let route = match device::provider(udid).await {
-            Ok(p) => Route::Usb(p),
-            Err(e) => Route::Wifi(running(udid).await?.ok_or(e)?),
+        let (udid, route) = match device::provider(udid).await {
+            Ok(p) => (p.udid.clone(), Route::Usb(p)),
+            Err(e) => {
+                let (u, t) = running(udid).await?.ok_or(e)?;
+                (u, Route::Wifi(t))
+            }
         };
         Ok(Self {
-            udid: udid.map(str::to_string),
+            udid,
             route: Arc::new(Mutex::new(Some(route))),
         })
+    }
+
+    /// `udid`, looked for when it is first needed.
+    pub fn later(udid: &str) -> Self {
+        Self {
+            udid: udid.to_string(),
+            route: Arc::default(),
+        }
     }
 
     fn usb(&self) -> Option<UsbmuxdProvider> {
@@ -463,9 +554,9 @@ impl IdeviceProvider for Either {
                 },
                 None => IdeviceError::NotFound,
             };
-            let usb = device::provider(udid.as_deref()).await.ok().map(Route::Usb);
-            let wifi = running(udid.as_deref()).await.ok().flatten();
-            for r in usb.into_iter().chain(wifi.map(Route::Wifi)) {
+            let usb = device::provider(Some(&udid)).await.ok().map(Route::Usb);
+            let wifi = running(Some(&udid)).await.ok().flatten();
+            for r in usb.into_iter().chain(wifi.map(|(_, t)| Route::Wifi(t))) {
                 if let Ok(c) = r.connect(port).await {
                     *route.lock().unwrap() = Some(r);
                     return Ok(c);
@@ -596,16 +687,54 @@ mod tests {
         assert_eq!(why(""), "no output");
     }
 
+    /// `--runner` must not skip the look at the phone, nor pass unchecked.
+    #[test]
+    fn a_named_runner_has_to_be_installed() {
+        let ids = [
+            "a.WebDriverAgentRunner.xctrunner",
+            "b.WebDriverAgentRunner.xctrunner",
+        ]
+        .map(String::from);
+        assert_eq!(pick_runner(&ids, Some(&ids[1])).unwrap(), ids[1]);
+        assert!(pick_runner(&ids, Some("c"))
+            .unwrap_err()
+            .contains("not installed"));
+        assert!(pick_runner(&ids, None).unwrap_err().contains("--runner"));
+        assert_eq!(pick_runner(&ids[..1], None).unwrap(), ids[0]);
+    }
+
+    #[test]
+    fn the_hint_sends_only_cable_verbs_to_the_cable() {
+        assert!(hint_text(true).contains("needs the cable"));
+        assert!(!hint_text(false).contains("cable"));
+    }
+
     #[test]
     fn notes_are_read_back_and_bad_ones_skipped() {
         let dir = TempDir::new().unwrap();
-        std::fs::write(dir.0.join("ios-wifi-A"), "fd00::1\n").unwrap();
-        std::fs::write(dir.0.join("ios-wifi-B"), "218.38.137.27").unwrap();
-        std::fs::write(dir.0.join("current-device"), "fd00::2").unwrap();
-        let a = ("A".to_string(), "fd00::1".parse().unwrap());
-        assert_eq!(noted(&dir.0, None), vec![a.clone()]);
-        assert_eq!(noted(&dir.0, Some("A")), vec![a]);
+        std::fs::write(dir.0.join("ios-wifi-A"), "fd00::1\n7\n").unwrap();
+        std::fs::write(dir.0.join("ios-wifi-B"), "218.38.137.27\n7\n").unwrap();
+        std::fs::write(dir.0.join("current"), "fd00::2\n7\n").unwrap();
+        let a = noted(&dir.0, None);
+        assert_eq!(a.len(), 1);
+        assert_eq!((a[0].udid.as_str(), a[0].pid), ("A", 7));
+        assert_eq!(noted(&dir.0, Some("A")), a);
         assert!(noted(&dir.0, Some("B")).is_empty());
         assert!(noted(&dir.0.join("none"), None).is_empty());
+    }
+
+    /// A killed `wda --wifi` leaves its note; it must not slow every command
+    /// for good. One whose owner lives stays: Wi-Fi may only have blinked.
+    #[tokio::test]
+    async fn a_dead_owners_note_is_removed() {
+        let dir = TempDir::new().unwrap();
+        let mut gone = std::process::Command::new("true").spawn().unwrap();
+        gone.wait().unwrap();
+        let (dead, live) = (dir.0.join("ios-wifi-A"), dir.0.join("ios-wifi-B"));
+        std::fs::write(&dead, format!("fd00::1\n{}\n", gone.id())).unwrap();
+        std::fs::write(&live, format!("fd00::1\n{}\n", std::process::id())).unwrap();
+        assert!(running_in(&dir.0, None).await.unwrap().is_none());
+        assert!(!dead.exists());
+        assert!(live.exists());
     }
 }

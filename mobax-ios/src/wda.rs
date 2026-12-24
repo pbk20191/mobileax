@@ -89,7 +89,7 @@ pub async fn session(provider: &dyn IdeviceProvider) -> Result<(WdaClient<'_>, S
     let mut wda = WdaClient::new(provider).with_timeout(Duration::from_secs(30));
     let status = wda.status().await.map_err(|e| {
         format!(
-            "WDA is not answering on port {DEFAULT_WDA_PORT} ({e}); start it with `mobax-ios wda`"
+            "WDA is not answering on port {DEFAULT_WDA_PORT} ({e}); start it with `mobax-ios wda` (no cable: `wda --wifi`)"
         )
     })?;
     let existing = status

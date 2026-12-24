@@ -57,6 +57,9 @@ mobax-ios wda --wifi           # about 7 s; stays in the foreground
 mobax-ios ui                   # the other commands and `mcp` find it
 ```
 
+For Claude Desktop, start WDA before the app, or set the iPhone's UDID in the
+extension's settings: then the order does not matter.
+
 WDA is opened on the Mac's own tunnel to the iPhone only, so nobody else on
 the Wi-Fi reaches it. `apps`, `install`, `info`, `logs`, `ddi` and `ax` still
 need the cable.
@@ -90,8 +93,10 @@ right row. The `.mcpb` bundle installs it in Claude Desktop with one click.
   started again.
 - **WDA has no password.** `mobax-ios wda` opens it to the cable only,
   `wda --wifi` to the Mac's tunnel only.
-  Up to 0.7.0 anyone on the iPhone's Wi-Fi could reach it (ports 8100 and
-  9100) while it ran.
+  On a simulator it listens on localhost only. Up to 0.7.0 anyone on the
+  same network could reach it (ports 8100 and 9100) while it ran; a WDA
+  started on a simulator by 0.7.0 stays that way until it is started again.
+  Checked with WDA 17.3.2.
 - **A locked screen** makes `launch` fail with HTTP 400
   (FBSOpenApplicationServiceErrorDomain). Turn off auto-lock while testing.
 - **`devicectl` showing "available (paired)"** does not mean the cable is
