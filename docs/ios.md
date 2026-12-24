@@ -102,6 +102,9 @@ right row. The `.mcpb` bundle installs it in Claude Desktop with one click.
   Then sign and install again over USB. It reads the provisioning profile on
   the iPhone; the certificate can end sooner. Over Wi-Fi it knows only the
   profiles Xcode made.
+- **Not tried over Wi-Fi yet**: locking the iPhone while WDA runs, and Wi-Fi
+  dropping for a moment. If WDA ends, `wda --wifi` says why and has to be
+  started again.
 - **A locked screen** makes `launch` fail with HTTP 400
   (FBSOpenApplicationServiceErrorDomain). Turn off auto-lock while testing.
 - **`devicectl` showing "available (paired)"** does not mean the cable is

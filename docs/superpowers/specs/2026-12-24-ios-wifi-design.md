@@ -107,6 +107,8 @@ off for a moment, screen locked, and both ports from the Wi-Fi address.
 
 ## Known limits
 
+- Not checked on a phone: the screen locked, Wi-Fi off for a moment, iOS
+  other than 18.5.
 - Xcode on the Mac; a free account's WDA has to be signed again every 7 days.
 - If `mobax-ios` itself is killed with SIGKILL, xcodebuild and WDA stay up;
   the next `wda --wifi` reports that WDA already answers.
