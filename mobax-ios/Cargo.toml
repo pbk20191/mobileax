@@ -19,6 +19,7 @@ idevice = { version = "=0.1.68", default-features = false, features = [
   "xctest",
   "wda",
   "installation_proxy",
+  "misagent",
   "mobile_image_mounter",
   "tss",
 ] }

@@ -26,7 +26,7 @@ use idevice::{
 };
 use serde_json::Value;
 
-use crate::{device, wda};
+use crate::{device, expiry, wda};
 
 const LABEL: &str = "mobax-ios-wifi";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -263,6 +263,7 @@ pub struct Wda {
     child: tokio::process::Child,
     dir: TempDir,
     note: Option<(PathBuf, String)>,
+    udid: String,
     pub runner: String,
     pub status: Value,
 }
@@ -270,13 +271,17 @@ pub struct Wda {
 impl Wda {
     pub async fn start(udid: Option<&str>, runner: Option<&str>) -> Result<Self, String> {
         let phone = choose(phones().await?, udid)?;
+        Self::start_on(&phone.udid, runner).await
+    }
+
+    async fn start_on(udid: &str, runner: Option<&str>) -> Result<Self, String> {
         // Also with `runner` given: this is what brings the tunnel up.
-        let runner = pick_runner(&installed(&phone.udid).await?, runner)?;
-        let addr = choose(phones().await?, Some(&phone.udid))?.addr.ok_or(
+        let runner = pick_runner(&installed(udid).await?, runner)?;
+        let addr = choose(phones().await?, Some(udid))?.addr.ok_or(
             "the iPhone does not answer over Wi-Fi (is it unlocked, and on this Mac's network?)",
         )?;
         let tunnel = Tunnel { addr };
-        let on_usb = match device::provider(Some(&phone.udid)).await {
+        let on_usb = match device::provider(Some(udid)).await {
             Ok(usb) => usb.connect(DEFAULT_WDA_PORT).await.is_ok(),
             Err(_) => false,
         };
@@ -292,7 +297,7 @@ impl Wda {
         let child = tokio::process::Command::new("xcrun")
             .args(["xcodebuild", "test-without-building", "-xctestrun"])
             .arg(&run)
-            .args(["-destination", &format!("id={}", phone.udid)])
+            .args(["-destination", &format!("id={udid}")])
             .arg("-resultBundlePath")
             .arg(dir.0.join("wda.xcresult"))
             .stdin(Stdio::null())
@@ -305,6 +310,7 @@ impl Wda {
             child,
             dir,
             note: None,
+            udid: udid.to_string(),
             runner,
             status: Value::Null,
         };
@@ -314,16 +320,30 @@ impl Wda {
                 Ok(s) => up.status = s,
                 Err(e) => {
                     let why = up.why();
+                    let signed = up.signed().await.map(|s| format!("; {s}"));
                     up.stop().await;
-                    return Err(format!("WDA did not come up over Wi-Fi: {e}; xcodebuild: {why}"));
+                    return Err(format!(
+                        "WDA did not come up over Wi-Fi: {e}; xcodebuild: {why}{}",
+                        signed.unwrap_or_default()
+                    ));
                 }
             },
-            _ = up.child.wait() => return Err(format!("xcodebuild: {}", up.why())),
+            _ = up.child.wait() => {
+                let signed = up.signed().await.map(|s| format!("; {s}"));
+                return Err(format!("xcodebuild: {}{}", up.why(), signed.unwrap_or_default()));
+            }
         }
-        up.note = note(&phone.udid, addr)
+        up.note = note(udid, addr)
             .map_err(|e| eprintln!("other commands will not find this iPhone: {e}"))
             .ok();
         Ok(up)
+    }
+
+    /// How long the runner stays signed, if the phone's profiles tell.
+    pub async fn signed(&self) -> Option<String> {
+        let list = ["device", "profile", "list", "--device", &self.udid];
+        let v = devicectl(&list).await.ok()?;
+        expiry::say(&expiry::parse_devicectl(&v), &self.runner)
     }
 
     fn why(&self) -> String {

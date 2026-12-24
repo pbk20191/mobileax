@@ -12,6 +12,7 @@ mod ax;
 mod ddi;
 mod device;
 mod dtx;
+mod expiry;
 mod mcp;
 mod sim;
 mod wda;
@@ -269,7 +270,12 @@ async fn run(
             }
             let runner = wda::runner_id(p, take_opt(&mut args, "--runner").as_deref()).await?;
             let t0 = Instant::now();
-            let handle = wda::start(provider.clone(), &runner).await?;
+            let started = wda::start(provider.clone(), &runner).await;
+            let signed = expiry::say(&expiry::over_usb(p).await, &runner);
+            let handle = started.map_err(|e| match &signed {
+                Some(s) => format!("{e}; {s}"),
+                None => e,
+            })?;
             let build = handle
                 .status()
                 .pointer("/value/build/version")
@@ -280,6 +286,7 @@ async fn run(
                 handle.ports().http,
                 t0.elapsed().as_secs_f64()
             );
+            signed.iter().for_each(|s| eprintln!("{s}"));
             tokio::select! {
                 r = handle.wait() => r.map_err(e("runner"))?,
                 _ = tokio::signal::ctrl_c() => {}
@@ -437,6 +444,13 @@ async fn wda_over_wifi(udid: Option<&str>, runner: Option<&str>) -> Result<(), S
         t0.elapsed().as_secs_f64(),
         up.runner
     );
+    tokio::select! {
+        s = up.signed() => s.iter().for_each(|s| eprintln!("{s}")),
+        _ = &mut stop => {
+            up.stop().await;
+            return Ok(());
+        }
+    }
     let ended = tokio::select! {
         why = up.ended() => Some(why),
         _ = &mut stop => None,

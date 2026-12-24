@@ -97,6 +97,11 @@ right row. The `.mcpb` bundle installs it in Claude Desktop with one click.
   same network could reach it (ports 8100 and 9100) while it ran; a WDA
   started on a simulator by 0.7.0 stays that way until it is started again.
   Checked with WDA 17.3.2.
+- **The signature ends**: after 7 days with a free Apple ID, after a year with
+  a paid team. `mobax-ios wda` says until when, and warns from 14 days before.
+  Then sign and install again over USB. It reads the provisioning profile on
+  the iPhone; the certificate can end sooner. Over Wi-Fi it knows only the
+  profiles Xcode made.
 - **A locked screen** makes `launch` fail with HTTP 400
   (FBSOpenApplicationServiceErrorDomain). Turn off auto-lock while testing.
 - **`devicectl` showing "available (paired)"** does not mean the cable is
