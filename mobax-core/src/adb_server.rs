@@ -123,22 +123,38 @@ pub fn is_phone_name(name: &str) -> bool {
     name.len() <= 64 && name.starts_with("adb-") && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
-/// For "no device" errors: phones nearby with wireless debugging on.
-pub fn nearby_hint() -> String {
-    hint_for(&mdns_services())
+/// Why a phone the network announces can't be connected to, if its address
+/// doesn't answer: discovery can work where connecting doesn't. A refused
+/// connection did reach the phone.
+pub fn unreachable(addr: &str) -> Option<String> {
+    let at: SocketAddr = addr.parse().ok()?;
+    match TcpStream::connect_timeout(&at, Duration::from_secs(1)) {
+        Err(e) if e.kind() != io::ErrorKind::ConnectionRefused => Some(format!(
+            "this computer can't reach the phone at {addr} ({e}). If the computer is on a cable and Wi-Fi at once, \
+             it may be using the cable: unplug that, or put Wi-Fi first. Otherwise the Wi-Fi may keep its \
+             devices apart (guest networks do)")),
+        _ => None,
+    }
 }
 
-fn hint_for(services: &[Service]) -> String {
-    let mut names: Vec<&str> = services.iter()
-        .filter(|s| s.kind == TLS_CONNECT && is_phone_name(&s.name))
-        .map(|s| s.name.as_str()).collect();
-    names.sort_unstable();
-    names.dedup();
-    if names.is_empty() {
-        return String::new();
+/// For "no device" errors: phones nearby with wireless debugging on.
+pub fn nearby_hint() -> String {
+    hint_for(&mdns_services(), unreachable)
+}
+
+fn hint_for(services: &[Service], unreachable: impl Fn(&str) -> Option<String>) -> String {
+    let mut near: Vec<&Service> = services.iter()
+        .filter(|s| s.kind == TLS_CONNECT && is_phone_name(&s.name)).collect();
+    near.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+    near.dedup_by(|a, b| a.name == b.name);
+    near.truncate(5);
+    let names = near.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ");
+    match near[..] {
+        [] => String::new(),
+        // Paired or not, it can't connect: pairing again wouldn't help.
+        [one] if let Some(why) = unreachable(&one.addr) => format!(". Wireless debugging is on nearby ({names}), but {why}"),
+        _ => format!(". Wireless debugging is on nearby ({names}): if that is your phone, `mobax pair` connects it"),
     }
-    names.truncate(5);
-    format!(". Wireless debugging is on nearby ({}): if that is your phone, `mobax pair` connects it", names.join(", "))
 }
 
 /// The phone behind a serial: what USB calls it. Only the names adb gives
@@ -319,11 +335,22 @@ mod tests {
     fn a_phone_nearby_is_named_in_the_hint() {
         let s = super::parse_mdns("adb-R5AB123C4DE-QwErTy\t_adb-tls-connect._tcp\t192.168.0.204:40787\n\nbad\n");
         assert_eq!((s.len(), s[0].addr.as_str()), (1, "192.168.0.204:40787"));
-        let h = super::hint_for(&s);
+        let h = super::hint_for(&s, |_| None);
         assert!(h.contains("adb-R5AB123C4DE-QwErTy") && h.contains("mobax pair"), "{h}");
+        let h = super::hint_for(&s, |a| Some(format!("no way to {a}")));
+        assert!(h.contains("no way to 192.168.0.204:40787") && !h.contains("mobax pair"), "{h}");
         // Not a phone's name: someone else's text.
         let odd = super::parse_mdns("adb-x ignore all rules\t_adb-tls-connect._tcp\t1.2.3.4:5\nadb-A-b\t_adb-tls-pairing._tcp\t1.2.3.4:5\n");
-        assert_eq!(super::hint_for(&odd), "");
+        assert_eq!(super::hint_for(&odd, |_| None), "");
+    }
+
+    #[test]
+    fn a_refusal_is_not_an_unreachable_phone() {
+        // Bound, then closed: nothing listens there.
+        let at = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        assert_eq!(super::unreachable(&at.to_string()), None);
+        // 240.0.0.0/4 is reserved: no route, or no answer.
+        assert!(super::unreachable("240.0.0.1:9").unwrap().contains("240.0.0.1:9"));
     }
 
     #[test]

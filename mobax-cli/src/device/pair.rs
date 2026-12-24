@@ -66,8 +66,8 @@ pub(crate) fn run(code: Option<&str>, addr: Option<&str>) -> io::Result<()> {
     let Some(guid) = paired(&said) else {
         // The phone shows its pairing screen until it is done.
         let at = tried.or_else(|| pick_pairing(&adb_server::mdns_services()).ok());
-        if let Some(why) = at.and_then(|a| unreachable(&a)) {
-            return Err(io::Error::other(why));
+        if let Some(why) = at.and_then(|a| adb_server::unreachable(&a)) {
+            return Err(io::Error::other(format!("pair: {why}")));
         }
         if code.is_none() {
             // adb's own reason went to the terminal (its stderr).
@@ -125,20 +125,6 @@ fn pick_pairing(services: &[Service]) -> Result<String, String> {
             or add the IP:PORT shown with it: `mobax pair CODE IP:PORT`".into()),
         _ => Err(format!("pair: {} phones are showing a pairing code; add the IP:PORT shown with yours: \
             `mobax pair CODE IP:PORT`", at.len())),
-    }
-}
-
-/// Why pairing failed when the phone's address doesn't answer, which adb
-/// reports as a "protocol fault". Discovery can work where connecting
-/// doesn't. A refused connection did reach the phone.
-fn unreachable(addr: &str) -> Option<String> {
-    let at: std::net::SocketAddr = addr.parse().ok()?;
-    match std::net::TcpStream::connect_timeout(&at, Duration::from_secs(2)) {
-        Err(e) if e.kind() != io::ErrorKind::ConnectionRefused => Some(format!(
-            "pair: this computer can't reach the phone at {addr} ({e}). If it is on a cable and Wi-Fi at once, \
-             it may be using the cable: unplug that, or put Wi-Fi first. Otherwise the Wi-Fi may keep its \
-             devices apart (guest networks do).")),
-        _ => None,
     }
 }
 
@@ -205,15 +191,6 @@ mod tests {
         let a = service(TLS_PAIRING, "192.168.0.7:41235");
         assert!(pick_pairing(&[a, b]).unwrap_err().contains("IP:PORT"));
         assert!(pick_pairing(&[]).unwrap_err().contains("same Wi-Fi"));
-    }
-
-    #[test]
-    fn a_refusal_is_not_an_unreachable_phone() {
-        // Bound, then closed: nothing listens there.
-        let at = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-        assert_eq!(unreachable(&at.to_string()), None);
-        // 240.0.0.0/4 is reserved: no route, or no answer.
-        assert!(unreachable("240.0.0.1:9").unwrap().contains("240.0.0.1:9"));
     }
 
     #[test]
