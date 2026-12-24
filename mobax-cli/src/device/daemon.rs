@@ -15,6 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mobax_core::adb_server::{self, Forward as ForwardEntry};
+use mobax_core::errors::Error;
 use mobax_core::device::{clear_current, home_dir, is_set, write_current};
 
 use crate::state_cache;
@@ -720,14 +721,7 @@ pub(crate) fn devices() -> io::Result<Vec<DeviceRow>> {
         Err(_) => adb_ok(None, &["devices"], "adb devices")?,
     };
     let mut rows = Vec::new();
-    for line in listing.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with("List of devices") { continue; }
-        // `adb devices` is space-separated, `host:devices` is tab-separated;
-        // split_whitespace handles both.
-        let mut it = line.split_whitespace();
-        let serial = match it.next() { Some(s) => s.to_string(), None => continue };
-        let state = it.next().unwrap_or("?").to_string();
+    for (serial, state) in adb_server::parse_devices(&listing) {
         let mut row = DeviceRow {
             serial: serial.clone(),
             state: state.clone(),
@@ -789,37 +783,22 @@ fn list_forwards() -> io::Result<Vec<ForwardEntry>> {
     Ok(adb_server::parse_forwards(&r.stdout))
 }
 
-/// If no serial is specified and exactly one device is attached, use it.
-/// Otherwise error out so the user picks.
 /// Whether `adb devices` output lists `serial`, in any state (offline and
 /// unauthorized devices still own forwards worth removing).
 fn is_listed(listing: &str, serial: &str) -> bool {
-    listing.lines().skip(1).any(|l| l.split_whitespace().next() == Some(serial))
+    adb_server::parse_devices(listing).iter().any(|(s, _)| s == serial)
 }
 
+/// If no serial is specified and exactly one device is attached, use it.
+/// Otherwise error out so the user picks. Asks `adb`, which starts its server.
 fn resolve_serial(explicit: Option<&str>) -> io::Result<String> {
-    if let Some(s) = explicit { return Ok(s.to_string()); }
     let listing = adb_ok(None, &["devices"], "adb devices")?;
-    let mut found: Vec<String> = listing
-        .lines()
-        .skip(1)
-        .filter_map(|l| {
-            let mut it = l.split_whitespace();
-            let s = it.next()?;
-            let st = it.next().unwrap_or("");
-            if st == "device" { Some(s.to_string()) } else { None }
-        })
-        .collect();
-    match found.len() {
+    adb_server::choose(explicit, adb_server::ready(&listing)).map_err(|e| match e {
         // Only an agent with no device reads this: the emulator hint costs nothing elsewhere.
-        0 => Err(io::Error::other("no devices in 'device' state — check `adb devices`, or start an \
-            emulator on the host: `android emulator start NAME` (give the AVD hw.gpu.mode=host)")),
-        1 => Ok(found.remove(0)),
-        _ => Err(io::Error::other(format!(
-            "multiple devices attached ({}); pass --device SERIAL",
-            found.join(", ")
-        ))),
-    }
+        Error::NoDevice(_) => io::Error::other("no devices in 'device' state — check `adb devices`, or start an \
+            emulator on the host: `android emulator start NAME` (give the AVD hw.gpu.mode=host)"),
+        e => io::Error::other(e.to_string()),
+    })
 }
 
 // ---------- per-serial device-info cache (sdk + model) ----------

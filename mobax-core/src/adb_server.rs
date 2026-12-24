@@ -71,20 +71,71 @@ pub fn query(payload: &str) -> io::Result<String> {
     Ok(body)
 }
 
-/// Serials in the `device` state.
-pub fn attached_serials() -> io::Result<Vec<String>> {
-    let body = query("host:devices")?;
-    Ok(body.lines().filter_map(|l| {
-        let mut it = l.split_whitespace();
-        let s = it.next()?;
-        (it.next() == Some("device")).then(|| s.to_string())
-    }).collect())
+/// `SERIAL<tab>STATE` lines, as `host:devices` and `adb devices` print them.
+/// A wireless serial can hold a space (`adb-… (2)._adb-tls-connect._tcp`).
+pub fn parse_devices(listing: &str) -> Vec<(String, String)> {
+    listing.lines().filter(|l| !l.starts_with("List of devices")).filter_map(|l| {
+        let (serial, state) = l.split_once('\t').or_else(|| l.split_once(char::is_whitespace))?;
+        let (serial, state) = (serial.trim(), state.trim());
+        (!serial.is_empty() && !state.is_empty()).then(|| (serial.to_string(), state.to_string()))
+    }).collect()
 }
 
-/// `explicit`, else the only attached device.
-pub fn resolve_serial(explicit: Option<&str>) -> Result<String, Error> {
-    if let Some(s) = explicit { return Ok(s.to_string()); }
-    let mut found = attached_serials()?;
+/// Serials in the `device` state of a [`parse_devices`] listing.
+pub fn ready(listing: &str) -> Vec<String> {
+    parse_devices(listing).into_iter().filter(|(_, st)| st == "device").map(|(s, _)| s).collect()
+}
+
+/// Serials in the `device` state.
+pub fn attached_serials() -> io::Result<Vec<String>> {
+    Ok(ready(&query("host:devices")?))
+}
+
+/// The mDNS service a phone with wireless debugging on announces; adb names
+/// the phone it connected to by it: `adb-<hardware serial>-<random>.<this>`.
+pub const TLS_CONNECT: &str = "_adb-tls-connect._tcp";
+
+/// The phone behind a serial: what USB calls it. Only the names adb gives
+/// wireless phones differ; an `IP:PORT` says nothing about the phone.
+pub fn hardware_serial(serial: &str) -> &str {
+    serial.strip_suffix(TLS_CONNECT)
+        .and_then(|s| s.strip_suffix('.')?.strip_prefix("adb-")?.rsplit_once('-'))
+        .map_or(serial, |(hw, _)| hw)
+}
+
+/// One serial per phone: a phone on USB and Wi-Fi at once counts as its USB one.
+pub fn phones(serials: Vec<String>) -> Vec<String> {
+    let usb: Vec<String> = serials.iter().filter(|s| hardware_serial(s) == s.as_str()).cloned().collect();
+    let mut out: Vec<String> = Vec::new();
+    for s in serials {
+        let hw = hardware_serial(&s);
+        let shadowed = hw != s && usb.iter().any(|u| u == hw);
+        if !shadowed && !out.iter().any(|o| hardware_serial(o) == hw) {
+            out.push(s);
+        }
+    }
+    out
+}
+
+/// `serial` if attached, else the same phone's other transport.
+pub fn reachable_as(serial: &str, attached: &[String]) -> Option<String> {
+    attached.iter().find(|a| *a == serial)
+        .or_else(|| attached.iter().find(|a| hardware_serial(a) == hardware_serial(serial)))
+        .cloned()
+}
+
+/// The same phone under another serial, once `serial` itself is gone (the
+/// cable was pulled, or plugged in and Wi-Fi went).
+fn other_transport(serial: &str) -> Option<String> {
+    reachable_as(serial, &attached_serials().ok()?).filter(|s| s != serial)
+}
+
+/// `explicit` (by whichever transport reaches it), else the only phone in `attached`.
+pub fn choose(explicit: Option<&str>, attached: Vec<String>) -> Result<String, Error> {
+    if let Some(s) = explicit {
+        return Ok(reachable_as(s, &attached).unwrap_or_else(|| s.to_string()));
+    }
+    let mut found = phones(attached);
     match found.len() {
         0 => Err(Error::NoDevice("no devices in 'device' state".into())),
         1 => Ok(found.remove(0)),
@@ -93,9 +144,21 @@ pub fn resolve_serial(explicit: Option<&str>) -> Result<String, Error> {
     }
 }
 
+/// `explicit`, else the only attached device.
+pub fn resolve_serial(explicit: Option<&str>) -> Result<String, Error> {
+    choose(explicit, attached_serials()?)
+}
+
 /// Runs `cmd` on the device through the server's `shell:` channel and reads
 /// its output to the end. ~5-15 ms, against ~30 ms for `adb shell`.
 pub fn shell(serial: &str, cmd: &str) -> io::Result<String> {
+    shell_on(serial, cmd).or_else(|e| match other_transport(serial) {
+        Some(s) => shell_on(&s, cmd),
+        None => Err(e),
+    })
+}
+
+fn shell_on(serial: &str, cmd: &str) -> io::Result<String> {
     let mut s = TcpStream::connect_timeout(&addr()?, Duration::from_millis(200))?;
     s.set_read_timeout(Some(Duration::from_secs(5)))?;
     s.set_write_timeout(Some(Duration::from_secs(2)))?;
@@ -120,8 +183,19 @@ pub fn shell(serial: &str, cmd: &str) -> io::Result<String> {
 /// stream on its first byte), so a request costs the same once connected.
 ///
 /// A refused transport is [`Error::NoDevice`]; a refused socket (the device
-/// is there, nothing listens) is [`Error::NoDaemon`].
+/// is there, nothing listens) is [`Error::NoDaemon`]. A phone that left the
+/// transport `serial` names is reached by its other one.
 pub fn device_stream(serial: &str, port: u16) -> Result<TcpStream, Error> {
+    match stream_on(serial, port) {
+        Err(Error::NoDevice(why)) => match other_transport(serial) {
+            Some(s) => stream_on(&s, port),
+            None => Err(Error::NoDevice(why)),
+        },
+        r => r,
+    }
+}
+
+fn stream_on(serial: &str, port: u16) -> Result<TcpStream, Error> {
     let mut s = TcpStream::connect_timeout(&addr()?, Duration::from_millis(500))?;
     s.set_read_timeout(Some(Duration::from_secs(5)))?;
     for (i, req) in [format!("host:transport:{serial}"), socket_name(port)].into_iter().enumerate() {
@@ -176,5 +250,48 @@ mod tests {
         assert_eq!(f.len(), 1);
         assert_eq!((f[0].serial.as_str(), f[0].host_spec.as_str()), ("emulator-5554", "tcp:9008"));
         assert_eq!(super::socket_name(9008), f[0].remote_spec);
+    }
+
+    const USB: &str = "R5AB123C4DE";
+    const WIFI: &str = "adb-R5AB123C4DE-QwErTy._adb-tls-connect._tcp";
+
+    fn v(a: &[&str]) -> Vec<String> { a.iter().map(|s| s.to_string()).collect() }
+
+    #[test]
+    fn a_wireless_serial_carries_the_usb_one() {
+        use super::hardware_serial as hw;
+        assert_eq!(hw(WIFI), USB);
+        assert_eq!(hw("adb-R5AB123C4DE-QwErTy (2)._adb-tls-connect._tcp"), USB);
+        // Only the last dash is adb's own.
+        assert_eq!(hw("adb-AB-12-QwErTy._adb-tls-connect._tcp"), "AB-12");
+        for other in [USB, "emulator-5554", "192.168.0.7:5555", "adb-odd", "adb-X-Y"] {
+            assert_eq!(hw(other), other);
+        }
+    }
+
+    #[test]
+    fn a_device_line_keeps_a_serial_with_a_space() {
+        let l = "List of devices attached\nemulator-5554\tdevice\nadb-A-b (2)._adb-tls-connect._tcp\toffline\nR58M device\n\n";
+        let got = super::parse_devices(l);
+        let want = [("emulator-5554", "device"), ("adb-A-b (2)._adb-tls-connect._tcp", "offline"), ("R58M", "device")];
+        assert_eq!(got, want.map(|(a, b)| (a.to_string(), b.to_string())));
+    }
+
+    #[test]
+    fn one_phone_on_two_transports_counts_once_by_usb() {
+        assert_eq!(super::phones(v(&[WIFI, USB])), v(&[USB]));
+        assert_eq!(super::phones(v(&[USB, WIFI, "emulator-5554"])), v(&[USB, "emulator-5554"]));
+        assert_eq!(super::phones(v(&[WIFI])), v(&[WIFI]));
+        // Two phones stay two.
+        assert_eq!(super::phones(v(&["A", "adb-B-x._adb-tls-connect._tcp"])).len(), 2);
+    }
+
+    #[test]
+    fn a_missing_serial_is_reached_by_the_phones_other_transport() {
+        use super::reachable_as as r;
+        assert_eq!(r(USB, &v(&["emulator-5554", WIFI])).as_deref(), Some(WIFI));
+        assert_eq!(r(WIFI, &v(&[USB])).as_deref(), Some(USB));
+        assert_eq!(r(USB, &v(&[WIFI, USB])).as_deref(), Some(USB));
+        assert_eq!(r(USB, &v(&["emulator-5554"])), None);
     }
 }
