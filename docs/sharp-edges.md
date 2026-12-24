@@ -96,4 +96,6 @@
   on. A device joined by `adb connect IP:PORT` is not matched to the same
   phone on USB: the address doesn't say which phone it is, so both are listed
   and `--device` picks. Networks that block mDNS (guest Wi-Fi, some offices)
-  need the IP:PORT form of `mobax pair`, then `adb connect`.
+  need the IP:PORT form of `mobax pair`, then `adb connect`. A computer on
+  a cable and Wi-Fi in the same network may see the phone but send to it over
+  the cable, where some routers don't pass it on ("Host is down").
