@@ -218,6 +218,11 @@ then `$ANDROID_HOME`, `$PATH` and Android Studio's default SDK;
 version with `MOBILEAX_VERSION=v0.7.0`. Emulator setup (Android CLI, host
 GPU): [docs/emulator.md](docs/emulator.md).
 
+No cable: on an Android 11+ phone, turn on Developer options > Wireless
+debugging, run `mobax pair` and scan the QR code. Once per computer; after
+that the phone connects by itself on the same Wi-Fi
+([more](docs/cookbook.md#a-phone-without-a-cable)).
+
 Python bindings: `pip install ./bindings/python` (not on PyPI yet).
 
 ```python

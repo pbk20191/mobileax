@@ -126,10 +126,10 @@ fn which(name: &str) -> io::Result<PathBuf> {
 
 /// Result of running an adb subcommand. We capture stdout/stderr so we can
 /// surface the actual adb error on failure rather than just exit code.
-struct AdbOut {
+pub(super) struct AdbOut {
     code: i32,
-    stdout: String,
-    stderr: String,
+    pub(super) stdout: String,
+    pub(super) stderr: String,
 }
 
 /// The adb to run, resolved once per process. Probes (in order):
@@ -141,7 +141,7 @@ struct AdbOut {
 ///   6. Android Studio's default SDK (~/Library/Android/sdk, ~/Android/Sdk,
 ///      %LOCALAPPDATA%\Android\Sdk) — GUI hosts such as an MCP client often
 ///      start mobax without the shell's PATH
-fn adb_program() -> &'static Path {
+pub(super) fn adb_program() -> &'static Path {
     static ADB: OnceLock<PathBuf> = OnceLock::new();
     ADB.get_or_init(resolve_adb)
 }
@@ -242,7 +242,7 @@ fn sdk_adb(sdk: &Path) -> PathBuf {
     sdk.join("platform-tools").join(format!("adb{}", std::env::consts::EXE_SUFFIX))
 }
 
-fn adb(serial: Option<&str>, args: &[&str]) -> io::Result<AdbOut> {
+pub(super) fn adb(serial: Option<&str>, args: &[&str]) -> io::Result<AdbOut> {
     let mut cmd = Command::new(adb_program());
     if let Some(s) = serial { cmd.args(["-s", s]); }
     cmd.args(args).stdin(Stdio::null());
@@ -795,8 +795,8 @@ fn resolve_serial(explicit: Option<&str>) -> io::Result<String> {
     let listing = adb_ok(None, &["devices"], "adb devices")?;
     adb_server::choose(explicit, adb_server::ready(&listing)).map_err(|e| match e {
         // Only an agent with no device reads this: the emulator hint costs nothing elsewhere.
-        Error::NoDevice(_) => io::Error::other("no devices in 'device' state — check `adb devices`, or start an \
-            emulator on the host: `android emulator start NAME` (give the AVD hw.gpu.mode=host)"),
+        Error::NoDevice(_) => io::Error::other(format!("no devices in 'device' state — check `adb devices`, or start an \
+            emulator on the host: `android emulator start NAME` (give the AVD hw.gpu.mode=host){}", adb_server::nearby_hint())),
         e => io::Error::other(e.to_string()),
     })
 }

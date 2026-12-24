@@ -52,7 +52,7 @@ pub fn target_serial() -> Result<String, Error> {
     }
     let attached = adb_server::phones(attached);
     match attached.len() {
-        0 => Err(Error::NoDevice("no device attached — check `adb devices`".into())),
+        0 => Err(Error::NoDevice(format!("no device attached — check `adb devices`{}", adb_server::nearby_hint()))),
         1 => Ok(attached[0].clone()),
         n => Err(Error::WhichDevice(format!(
             "{n} devices attached ({}); pass --device SERIAL or `mobax use SERIAL` one",

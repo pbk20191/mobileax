@@ -129,6 +129,7 @@ fn run(opts: &Opts) -> io::Result<()> {
             crate::errln!("daemon up on {serial}");
             Ok(())
         }
+        Cmd::Pair { code, addr } => device::pair::run(code.as_deref(), addr.as_deref()),
         Cmd::Disconnect(o) => daemon::disconnect(o),
         Cmd::Devices => print_devices(),
         Cmd::StateDaemon => state_cache::run_daemon(&daemon::target_serial()?, opts.port),
@@ -497,7 +498,7 @@ impl Connect for Conn {
 fn print_devices() -> io::Result<()> {
     let mut rows = daemon::devices()?;
     if rows.is_empty() {
-        crate::outln!("no devices attached");
+        crate::outln!("no devices attached{}", mobax_core::adb_server::nearby_hint());
         return Ok(());
     }
     // If exactly one device is attached and no daemon is running for it
