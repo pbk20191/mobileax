@@ -120,7 +120,7 @@ pub fn mdns_services() -> Vec<Service> {
 /// A name adb gives phones (`adb-<serial>-<random>`). Names come from the
 /// network, and messages carry them to an agent: nothing else passes.
 pub fn is_phone_name(name: &str) -> bool {
-    name.len() <= 64 && name.starts_with("adb-") && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    name.len() <= 64 && name.starts_with("adb-") && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
 /// For "no device" errors: phones nearby with wireless debugging on.

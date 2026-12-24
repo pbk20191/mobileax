@@ -14,7 +14,7 @@
 
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
@@ -65,9 +65,22 @@ pub(crate) fn run_daemon(serial: &str, port: u16) -> io::Result<()> {
     fs::write(&pid_p, std::process::id().to_string())?;
 
     let mut conn = Conn::connect_device(serial, port)?;
-    conn.send_cmd("state_watch")?;
+    follow(&mut conn, &cache_path(serial), &pid_p)
+}
 
-    let cache_p = cache_path(serial);
+/// Mirrors the state until the stream ends, then removes the snapshot: the
+/// device may be reachable still (its other transport), and changing.
+fn follow(conn: &mut Conn, cache_p: &Path, pid_p: &Path) -> io::Result<()> {
+    let r = mirror(conn, cache_p);
+    if fs::read_to_string(pid_p).is_ok_and(|p| p.trim() == std::process::id().to_string()) {
+        let _ = fs::remove_file(cache_p);
+        let _ = fs::remove_file(pid_p);
+    }
+    r
+}
+
+fn mirror(conn: &mut Conn, cache_p: &Path) -> io::Result<()> {
+    conn.send_cmd("state_watch")?;
     let tmp_p = cache_p.with_extension("json.tmp");
     loop {
         let frame = conn.read_frame()?;
@@ -231,5 +244,33 @@ mod tests {
         assert_eq!(super::file_key("emulator-5554"), "emulator-5554");
         assert_eq!(super::file_key("192.168.0.7:5555"), "192.168.0.7_5555");
         assert_eq!(super::file_key("../x"), ".._x");
+    }
+
+    /// The daemon's stream ends (a pulled cable) after one snapshot.
+    fn follow_until_cut(name: &str, pid: &str) -> bool {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            s.read_exact(&mut [0u8; 4 + 11]).unwrap();
+            s.write_all(&[0, 0, 0, 2, b'{', b'}']).unwrap();
+        });
+        let dir = std::env::temp_dir().join(format!("mobax-state-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (cache, pid_p) = (dir.join("s.json"), dir.join("s.pid"));
+        std::fs::write(&pid_p, pid).unwrap();
+        let mut conn = crate::Conn::tcp("127.0.0.1", port).unwrap();
+        assert!(super::follow(&mut conn, &cache, &pid_p).is_err());
+        let left = cache.exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        left
+    }
+
+    #[test]
+    fn a_mirror_cut_off_from_the_device_leaves_no_snapshot() {
+        assert!(!follow_until_cut("mine", &std::process::id().to_string()));
+        // Another watcher took over: the file is its own.
+        assert!(follow_until_cut("other", "1"));
     }
 }

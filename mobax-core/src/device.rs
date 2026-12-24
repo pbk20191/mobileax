@@ -46,11 +46,10 @@ pub fn target_serial() -> Result<String, Error> {
             return Ok(s.to_string_lossy().into_owned());
         }
     }
-    let attached = adb_server::attached_serials()?;
+    let attached = adb_server::phones(adb_server::attached_serials()?);
     if let Some(cur) = read_current().and_then(|c| adb_server::reachable_as(&c, &attached)) {
         return Ok(cur);
     }
-    let attached = adb_server::phones(attached);
     match attached.len() {
         0 => Err(Error::NoDevice(format!("no device attached — check `adb devices`{}", adb_server::nearby_hint()))),
         1 => Ok(attached[0].clone()),

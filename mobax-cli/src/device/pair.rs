@@ -62,6 +62,10 @@ pub(crate) fn run(code: Option<&str>, addr: Option<&str>) -> io::Result<()> {
     };
     // adb can exit 0 on a wrong code: only its words tell.
     let Some(guid) = paired(&said) else {
+        if code.is_none() {
+            // adb's own reason went to the terminal (its stderr).
+            return Err(io::Error::other(format!("pair: not paired. Run it again, or: {BY_CODE}")));
+        }
         let why = said.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("adb said nothing");
         return Err(io::Error::other(format!("pair: {why}")));
     };
@@ -120,7 +124,7 @@ fn pick_pairing(services: &[Service]) -> Result<String, String> {
 /// Whether adb says it paired, and the phone's name if it gives one:
 /// `Successfully paired to 192.168.0.7:41235 [guid=adb-R3CY-QwErTy]`.
 fn paired(said: &str) -> Option<Option<String>> {
-    let line = said.lines().find(|l| l.contains("Successfully paired"))?;
+    let line = said.lines().find(|l| l.trim_start().starts_with("Successfully paired"))?;
     let guid = line.split_once("guid=").map(|(_, g)| g.trim().trim_end_matches(']').to_string());
     Some(guid.filter(|g| adb_server::is_phone_name(g)))
 }
@@ -186,6 +190,8 @@ mod tests {
     fn only_adbs_words_mean_paired() {
         assert_eq!(paired("Successfully paired to 192.168.0.7:41235 [guid=adb-R3CY-QwErTy]\n"), Some(Some("adb-R3CY-QwErTy".into())));
         assert_eq!(paired("Successfully paired\n"), Some(None));
+        assert_eq!(paired("Failed: Successfully paired but server returned unknown response=x\n"), None);
+        assert_eq!(paired("Successfully paired to 1.2.3.4:5 [guid=adb-SN_1-QwErTy]\n"), Some(Some("adb-SN_1-QwErTy".into())));
         assert_eq!(paired("Failed: Wrong password or connection was dropped.\n"), None);
     }
 
